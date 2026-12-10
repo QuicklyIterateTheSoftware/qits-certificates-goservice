@@ -1,0 +1,469 @@
+{
+  "formatVersion": 1,
+  "provider": "qits-certificates",
+  "states": [
+    {
+      "name": "a holder of the current public certificate",
+      "slug": "a-holder-of-the-current-public-certificate",
+      "params": {
+        "authorization": "Bearer contract-system-token",
+        "serial": "d62b29e2c36936029d1da2921bb6e5"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getPublicCertificate",
+          "method": "GET",
+          "path": "/certificates/api/public-certificate",
+          "headers": {
+            "Authorization": "{authorization}",
+            "If-None-Match": "\"{serial}\""
+          },
+          "status": 304,
+          "responseHeaders": {
+            "ETag": "\"d62b29e2c36936029d1da2921bb6e5\""
+          },
+          "file": "a-holder-of-the-current-public-certificate/getPublicCertificate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a public certificate is held",
+      "slug": "a-public-certificate-is-held",
+      "params": {
+        "authorization": "Bearer contract-system-token",
+        "serial": "d62b29e2c36936029d1da2921bb6e5"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getPublicCertificate",
+          "method": "GET",
+          "path": "/certificates/api/public-certificate",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "Cache-Control": "no-store",
+            "ETag": "\"d62b29e2c36936029d1da2921bb6e5\""
+          },
+          "file": "a-public-certificate-is-held/getPublicCertificate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.notBefore",
+              "$.notAfter"
+            ],
+            "strings": [
+              "$.issuer",
+              "$.certificate",
+              "$.chain",
+              "$.key"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getPublicCertificateStatus",
+          "method": "GET",
+          "path": "/certificates/api/public-certificate/status",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-public-certificate-is-held/getPublicCertificateStatus.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.notBefore",
+              "$.notAfter"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a temporary public certificate is held",
+      "slug": "a-temporary-public-certificate-is-held",
+      "params": {
+        "authorization": "Bearer contract-system-token",
+        "serial": "9511d4330c2fd906e10752af9919d45e"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getPublicCertificate",
+          "method": "GET",
+          "path": "/certificates/api/public-certificate",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "Cache-Control": "no-store",
+            "ETag": "\"9511d4330c2fd906e10752af9919d45e\""
+          },
+          "file": "a-temporary-public-certificate-is-held/getPublicCertificate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.notBefore",
+              "$.notAfter"
+            ],
+            "strings": [
+              "$.certificate",
+              "$.chain",
+              "$.key"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent asks for the public certificate",
+      "slug": "an-agent-asks-for-the-public-certificate",
+      "params": {
+        "authorization": "Bearer contract-agent-token",
+        "serial": "d62b29e2c36936029d1da2921bb6e5"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getPublicCertificate",
+          "method": "GET",
+          "path": "/certificates/api/public-certificate",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 403,
+          "file": "an-agent-asks-for-the-public-certificate/getPublicCertificate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "leaf issued",
+      "slug": "leaf-issued",
+      "params": {
+        "activeAnchorId": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "issueLeaf",
+          "method": "POST",
+          "path": "/certificates/api/leaves",
+          "body": {
+            "csr": "-----BEGIN CERTIFICATE REQUEST-----\nMIIBFjCBvAIBADAcMRowGAYDVQQDDBFpZ25vcmVkIGJ5IHRoZSBDQTBZMBMGByqG\nSM49AgEGCCqGSM49AwEHA0IABLC3UU1slpd0ZdoRxiIUKlyVIf5MjydBKkWD163w\nj7LqjBZ6vbGakDIXgzY6CA5muraldyFCHEgeyo/jdVAgkeCgPjA8BgkqhkiG9w0B\nCQ4xLzAtMCsGA1UdEQQkMCKCD2FwaS5leGFtcGxlLm9yZ4IPd3d3LmV4YW1wbGUu\nb3JnMAoGCCqGSM49BAMCA0kAMEYCIQCdLS+Yw1X5Ls1yvtxQgYVZT+Lh30JaQdu5\n8nzuE2yHHwIhAOniWC+t15/NB1Yv64detyoG8H0YT9/uAMns8jhOakkm\n-----END CERTIFICATE REQUEST-----\n"
+          },
+          "status": 201,
+          "file": "leaf-issued/issueLeaf.json",
+          "frozen": {
+            "ids": [
+              "$.anchorId"
+            ],
+            "instants": [
+              "$.notAfter"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "leaf name refused",
+      "slug": "leaf-name-refused",
+      "params": {
+        "activeAnchorId": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "issueLeaf",
+          "method": "POST",
+          "path": "/certificates/api/leaves",
+          "body": {
+            "csr": "-----BEGIN CERTIFICATE REQUEST-----\nMIIBATCBpwIBADAcMRowGAYDVQQDDBFpZ25vcmVkIGJ5IHRoZSBDQTBZMBMGByqG\nSM49AgEGCCqGSM49AwEHA0IABLC3UU1slpd0ZdoRxiIUKlyVIf5MjydBKkWD163w\nj7LqjBZ6vbGakDIXgzY6CA5muraldyFCHEgeyo/jdVAgkeCgKTAnBgkqhkiG9w0B\nCQ4xGjAYMBYGA1UdEQQPMA2CC2RiLmludGVybmFsMAoGCCqGSM49BAMCA0kAMEYC\nIQCttiueqDqNELxvwuIzUtoa9UdExcQERYtcILt/YhdtRwIhAP7BobJ15vS1OKSe\nU1vkwfJgFf2euMs+vc8exCDp+fFC\n-----END CERTIFICATE REQUEST-----\n"
+          },
+          "status": 400,
+          "file": "leaf-name-refused/issueLeaf.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "no public certificate yet",
+      "slug": "no-public-certificate-yet",
+      "params": {
+        "authorization": "Bearer contract-system-token",
+        "serial": "d62b29e2c36936029d1da2921bb6e5"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getPublicCertificate",
+          "method": "GET",
+          "path": "/certificates/api/public-certificate",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 503,
+          "file": "no-public-certificate-yet/getPublicCertificate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getPublicCertificateStatus",
+          "method": "GET",
+          "path": "/certificates/api/public-certificate/status",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "no-public-certificate-yet/getPublicCertificateStatus.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "not a leaf requester",
+      "slug": "not-a-leaf-requester",
+      "params": {
+        "activeAnchorId": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "issueLeaf",
+          "method": "POST",
+          "path": "/certificates/api/leaves",
+          "body": {
+            "csr": "-----BEGIN CERTIFICATE REQUEST-----\nMIIBFjCBvAIBADAcMRowGAYDVQQDDBFpZ25vcmVkIGJ5IHRoZSBDQTBZMBMGByqG\nSM49AgEGCCqGSM49AwEHA0IABLC3UU1slpd0ZdoRxiIUKlyVIf5MjydBKkWD163w\nj7LqjBZ6vbGakDIXgzY6CA5muraldyFCHEgeyo/jdVAgkeCgPjA8BgkqhkiG9w0B\nCQ4xLzAtMCsGA1UdEQQkMCKCD2FwaS5leGFtcGxlLm9yZ4IPd3d3LmV4YW1wbGUu\nb3JnMAoGCCqGSM49BAMCA0kAMEYCIQCdLS+Yw1X5Ls1yvtxQgYVZT+Lh30JaQdu5\n8nzuE2yHHwIhAOniWC+t15/NB1Yv64detyoG8H0YT9/uAMns8jhOakkm\n-----END CERTIFICATE REQUEST-----\n"
+          },
+          "status": 403,
+          "file": "not-a-leaf-requester/issueLeaf.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "one ACTIVE anchor",
+      "slug": "one-active-anchor",
+      "params": {
+        "activeAnchorId": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAnchors",
+          "method": "GET",
+          "path": "/certificates/api/anchors",
+          "status": 200,
+          "responseHeaders": {
+            "ETag": "\"31a1c4eb354d476295a941e578b9accf60b61c5d1c4d73325cbf70f40b7513d4\""
+          },
+          "file": "one-active-anchor/getAnchors.json",
+          "frozen": {
+            "ids": [
+              "$.anchors[*].id"
+            ],
+            "instants": [
+              "$.anchors[*].notBefore",
+              "$.anchors[*].notAfter",
+              "$.anchors[*].activatesAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "rotateAnchors",
+          "method": "POST",
+          "path": "/certificates/api/anchors/rotate",
+          "status": 201,
+          "file": "one-active-anchor/rotateAnchors.json",
+          "frozen": {
+            "ids": [
+              "$.id"
+            ],
+            "instants": [
+              "$.notBefore",
+              "$.notAfter",
+              "$.activatesAt"
+            ],
+            "strings": [
+              "$.serial",
+              "$.sha256"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "one ACTIVE and one PENDING anchor",
+      "slug": "one-active-and-one-pending-anchor",
+      "params": {
+        "activeAnchorId": "00000000-0000-4000-8000-000000000001",
+        "pendingAnchorId": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAnchors",
+          "method": "GET",
+          "path": "/certificates/api/anchors",
+          "status": 200,
+          "responseHeaders": {
+            "ETag": "\"0386208fb66584977db21cc66619079064b71348d8fb3eaa57edfc7931670bdc\""
+          },
+          "file": "one-active-and-one-pending-anchor/getAnchors.json",
+          "frozen": {
+            "ids": [
+              "$.anchors[*].id"
+            ],
+            "instants": [
+              "$.anchors[*].notBefore",
+              "$.anchors[*].notAfter",
+              "$.anchors[*].activatesAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "rotateAnchors",
+          "method": "POST",
+          "path": "/certificates/api/anchors/rotate",
+          "status": 409,
+          "file": "one-active-and-one-pending-anchor/rotateAnchors.json",
+          "frozen": {
+            "ids": [
+              "$.anchorId"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "workload certificate issued",
+      "slug": "workload-certificate-issued",
+      "params": {
+        "activeAnchorId": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "issueWorkloadCertificate",
+          "method": "POST",
+          "path": "/certificates/api/workload-certificates",
+          "body": {
+            "csr": "-----BEGIN CERTIFICATE REQUEST-----\nMIIBFjCBvAIBADAcMRowGAYDVQQDDBFpZ25vcmVkIGJ5IHRoZSBDQTBZMBMGByqG\nSM49AgEGCCqGSM49AwEHA0IABLC3UU1slpd0ZdoRxiIUKlyVIf5MjydBKkWD163w\nj7LqjBZ6vbGakDIXgzY6CA5muraldyFCHEgeyo/jdVAgkeCgPjA8BgkqhkiG9w0B\nCQ4xLzAtMCsGA1UdEQQkMCKCD2FwaS5leGFtcGxlLm9yZ4IPd3d3LmV4YW1wbGUu\nb3JnMAoGCCqGSM49BAMCA0kAMEYCIQCdLS+Yw1X5Ls1yvtxQgYVZT+Lh30JaQdu5\n8nzuE2yHHwIhAOniWC+t15/NB1Yv64detyoG8H0YT9/uAMns8jhOakkm\n-----END CERTIFICATE REQUEST-----\n"
+          },
+          "status": 201,
+          "file": "workload-certificate-issued/issueWorkloadCertificate.json",
+          "frozen": {
+            "ids": [
+              "$.anchorId"
+            ],
+            "instants": [
+              "$.notAfter"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "workload certificate refused",
+      "slug": "workload-certificate-refused",
+      "params": {
+        "activeAnchorId": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "issueWorkloadCertificate",
+          "method": "POST",
+          "path": "/certificates/api/workload-certificates",
+          "body": {
+            "csr": "-----BEGIN CERTIFICATE REQUEST-----\nMIIBFjCBvAIBADAcMRowGAYDVQQDDBFpZ25vcmVkIGJ5IHRoZSBDQTBZMBMGByqG\nSM49AgEGCCqGSM49AwEHA0IABLC3UU1slpd0ZdoRxiIUKlyVIf5MjydBKkWD163w\nj7LqjBZ6vbGakDIXgzY6CA5muraldyFCHEgeyo/jdVAgkeCgPjA8BgkqhkiG9w0B\nCQ4xLzAtMCsGA1UdEQQkMCKCD2FwaS5leGFtcGxlLm9yZ4IPd3d3LmV4YW1wbGUu\nb3JnMAoGCCqGSM49BAMCA0kAMEYCIQCdLS+Yw1X5Ls1yvtxQgYVZT+Lh30JaQdu5\n8nzuE2yHHwIhAOniWC+t15/NB1Yv64detyoG8H0YT9/uAMns8jhOakkm\n-----END CERTIFICATE REQUEST-----\n"
+          },
+          "status": 403,
+          "file": "workload-certificate-refused/issueWorkloadCertificate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "workload csr refused",
+      "slug": "workload-csr-refused",
+      "params": {
+        "activeAnchorId": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "issueWorkloadCertificate",
+          "method": "POST",
+          "path": "/certificates/api/workload-certificates",
+          "body": {
+            "csr": "not a csr"
+          },
+          "status": 400,
+          "file": "workload-csr-refused/issueWorkloadCertificate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    }
+  ]
+}

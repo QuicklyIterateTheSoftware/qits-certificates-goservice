@@ -1,0 +1,80 @@
+{
+  "formatVersion": 2,
+  "application": "qits-certificates-goservice",
+  "entities": [
+    {
+      "entity": "qits.wohlben.eu/qits-certificates-goservice/internal/store.CertificatesAcmeLease",
+      "table": "certificates_acme_lease",
+      "marking": "technical",
+      "reason": "distributed ACME order lease",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-certificates-goservice/internal/store.CertificatesHolder",
+      "table": "certificates_holder",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getPublicCertificate",
+          "method": "GET",
+          "path": "/certificates/api/public-certificate",
+          "dto": "PublicCertificateDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getPublicCertificateStatus",
+          "method": "GET",
+          "path": "/certificates/api/public-certificate/status",
+          "dto": "PublicCertificateStatusDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-certificates-goservice/internal/store.CertificatesProject",
+      "table": "certificates_project",
+      "marking": "projection",
+      "reason": null,
+      "projectionOf": "qits-projects:Project",
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-certificates-goservice/internal/store.CertificatesPublicSerial",
+      "table": "certificates_public_serial",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getPublicCertificate",
+          "method": "GET",
+          "path": "/certificates/api/public-certificate",
+          "dto": "PublicCertificateDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getPublicCertificateStatus",
+          "method": "GET",
+          "path": "/certificates/api/public-certificate/status",
+          "dto": "PublicCertificateStatusDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    }
+  ]
+}

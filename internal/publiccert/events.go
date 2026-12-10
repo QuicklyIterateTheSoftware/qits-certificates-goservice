@@ -1,0 +1,297 @@
+package publiccert
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"qits.wohlben.eu/qits-certificates-goservice/internal/acme"
+	"qits.wohlben.eu/qits-certificates-goservice/internal/store"
+	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-integrations-golib/db"
+)
+
+const (
+	EventCertificateIssued   = "CertificateIssued"
+	EventCertificateExpiring = "CertificateExpiring"
+
+	SourceOrdered  = "ORDERED"
+	SourceImported = "IMPORTED"
+
+	expiringLeadWindow = 7 * 24 * time.Hour
+)
+
+// EventPublisher is the eventstream publish seam.
+type EventPublisher interface {
+	Publish(ctx context.Context, ev eventstream.Event) (string, error)
+}
+
+// CertificateIssuedPayload matches docs/events/CertificateIssued.json.
+type CertificateIssuedPayload struct {
+	Kind           string   `json:"kind"`
+	Serial         string   `json:"serial"`
+	PreviousSerial *string  `json:"previousSerial"`
+	Names          []string `json:"names"`
+	AddedNames     []string `json:"addedNames"`
+	RemovedNames   []string `json:"removedNames"`
+	NotBefore      string   `json:"notBefore"`
+	NotAfter       string   `json:"notAfter"`
+	Staging        bool     `json:"staging"`
+	Source         string   `json:"source"`
+	Temporary      bool     `json:"temporary"`
+}
+
+// CertificateExpiringPayload matches docs/events/CertificateExpiring.json.
+type CertificateExpiringPayload struct {
+	Kind          string `json:"kind"`
+	Holder        string `json:"holder"`
+	Serial        string `json:"serial"`
+	NotAfter      string `json:"notAfter"`
+	CurrentSerial string `json:"currentSerial"`
+}
+
+// IssuedAnnouncer records public certificate serials and publishes CertificateIssued.
+type IssuedAnnouncer struct {
+	pool *db.Pool
+	bus  EventPublisher
+	now  func() time.Time
+	log  *slog.Logger
+}
+
+// NewIssuedAnnouncer creates an IssuedAnnouncer. bus may be nil in tests without eventstream.
+func NewIssuedAnnouncer(pool *db.Pool, bus EventPublisher, now func() time.Time, log *slog.Logger) *IssuedAnnouncer {
+	if now == nil {
+		now = func() time.Time { return time.Now().UTC() }
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	return &IssuedAnnouncer{pool: pool, bus: bus, now: now, log: log}
+}
+
+// RecordAndAnnounce inserts serial if new and publishes CertificateIssued once.
+func (a *IssuedAnnouncer) RecordAndAnnounce(ctx context.Context, pair *acme.LoadedPair, source string) error {
+	if a.pool == nil || pair == nil {
+		return nil
+	}
+	q := store.New(a.pool)
+	n, err := q.RecordPublicSerial(ctx, store.RecordPublicSerialParams{
+		Serial:     pair.Serial,
+		Names:      strings.Join(pair.Names, "\n"),
+		NotBefore:  pgtype.Timestamptz{Time: pair.NotBefore.UTC(), Valid: true},
+		NotAfter:   pgtype.Timestamptz{Time: pair.NotAfter.UTC(), Valid: true},
+		Issuer:     pair.Issuer,
+		Staging:    pair.Staging,
+		Source:     source,
+		RecordedAt: pgtype.Timestamptz{Time: a.now().UTC(), Valid: true},
+	})
+	if err != nil {
+		return fmt.Errorf("record public serial %s: %w", pair.Serial, err)
+	}
+	if n == 0 {
+		// Already recorded; check if still unannounced.
+		row, err := q.FindPublicSerial(ctx, pair.Serial)
+		if err != nil || row.Announced {
+			return err
+		}
+		return a.announceRow(ctx, row)
+	}
+	row, err := q.FindPublicSerial(ctx, pair.Serial)
+	if err != nil {
+		return err
+	}
+	return a.announceRow(ctx, row)
+}
+
+// ReplayUnannounced announces any serials recorded previously that were not yet announced.
+func (a *IssuedAnnouncer) ReplayUnannounced(ctx context.Context) error {
+	if a.pool == nil || a.bus == nil {
+		return nil
+	}
+	q := store.New(a.pool)
+	rows, err := q.ListUnannouncedPublicSerials(ctx)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if err := a.announceRow(ctx, row); err != nil {
+			a.log.Error("failed to replay CertificateIssued", "serial", row.Serial, "err", err)
+		}
+	}
+	return nil
+}
+
+func (a *IssuedAnnouncer) announceRow(ctx context.Context, row store.CertificatesPublicSerial) error {
+	if a.bus == nil {
+		return nil
+	}
+	q := store.New(a.pool)
+	names := splitNames(row.Names)
+
+	var prevSerial *string
+	var prevNames []string
+	prev, err := q.PreviousTrustedPublicSerial(ctx, store.PreviousTrustedPublicSerialParams{
+		Serial:   row.Serial,
+		Serial_2: row.Serial,
+	})
+	if err == nil {
+		s := prev.Serial
+		prevSerial = &s
+		prevNames = splitNames(prev.Names)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("lookup previous serial for %s: %w", row.Serial, err)
+	}
+
+	added, removed := diffNames(prevNames, names)
+	payload := CertificateIssuedPayload{
+		Kind:           "public",
+		Serial:         row.Serial,
+		PreviousSerial: prevSerial,
+		Names:          names,
+		AddedNames:     added,
+		RemovedNames:   removed,
+		NotBefore:      row.NotBefore.Time.UTC().Format(time.RFC3339),
+		NotAfter:       row.NotAfter.Time.UTC().Format(time.RFC3339),
+		Staging:        row.Staging,
+		Source:         row.Source,
+		Temporary:      acme.IsTemporaryIssuer(row.Issuer),
+	}
+	desc := fmt.Sprintf("Public certificate %s issued (%s)", row.Serial, row.Source)
+	if _, err := a.bus.Publish(ctx, eventstream.Event{
+		Name:        EventCertificateIssued,
+		Payload:     payload,
+		Description: desc,
+	}); err != nil {
+		return fmt.Errorf("publish CertificateIssued for %s: %w", row.Serial, err)
+	}
+	if err := q.MarkPublicSerialAnnounced(ctx, row.Serial); err != nil {
+		return fmt.Errorf("mark serial %s announced: %w", row.Serial, err)
+	}
+	return nil
+}
+
+// ExpiringHolders emits CertificateExpiring for holders still on an older or temporary serial.
+type ExpiringHolders struct {
+	pool *db.Pool
+	bus  EventPublisher
+	now  func() time.Time
+	log  *slog.Logger
+}
+
+// NewExpiringHolders constructs an ExpiringHolders scanner.
+func NewExpiringHolders(pool *db.Pool, bus EventPublisher, now func() time.Time, log *slog.Logger) *ExpiringHolders {
+	if now == nil {
+		now = func() time.Time { return time.Now().UTC() }
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	return &ExpiringHolders{pool: pool, bus: bus, now: now, log: log}
+}
+
+// Pass checks every holder against current and publishes CertificateExpiring as due.
+func (e *ExpiringHolders) Pass(ctx context.Context, current *acme.LoadedPair) error {
+	if current == nil || e.pool == nil {
+		return nil
+	}
+	now := e.now().UTC()
+	if current.Temporary {
+		e.log.Warn("The public certificate served is the TEMPORARY platform-CA certificate",
+			"serial", current.Serial, "notAfter", current.NotAfter)
+	} else if !now.Before(current.NotAfter.Add(-expiringLeadWindow)) {
+		e.log.Error("The public certificate expires soon and no newer serial exists. Check this service's orders.",
+			"serial", current.Serial, "notAfter", current.NotAfter)
+	}
+
+	q := store.New(e.pool)
+	holders, err := q.ListHolders(ctx)
+	if err != nil {
+		return err
+	}
+	for _, h := range holders {
+		if h.Serial == current.Serial {
+			continue
+		}
+		held, err := q.FindPublicSerial(ctx, h.Serial)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			return err
+		}
+		notAfter := held.NotAfter.Time.UTC()
+		from := notAfter.Add(-expiringLeadWindow)
+		if acme.IsTemporaryIssuer(held.Issuer) {
+			from = now
+		}
+		if now.Before(from) || !now.Before(notAfter) {
+			continue
+		}
+		payload := CertificateExpiringPayload{
+			Kind:          "public",
+			Holder:        h.Holder,
+			Serial:        h.Serial,
+			NotAfter:      notAfter.Format(time.RFC3339),
+			CurrentSerial: current.Serial,
+		}
+		e.log.Warn("holder still holds superseded public certificate",
+			"holder", h.Holder, "serial", h.Serial, "notAfter", notAfter, "currentSerial", current.Serial)
+		if e.bus == nil {
+			continue
+		}
+		desc := fmt.Sprintf("Holder %s still holds public certificate %s (expires %s; current %s)",
+			h.Holder, h.Serial, payload.NotAfter, current.Serial)
+		if _, err := e.bus.Publish(ctx, eventstream.Event{
+			Name:        EventCertificateExpiring,
+			Payload:     payload,
+			Description: desc,
+		}); err != nil {
+			e.log.Error("failed to publish CertificateExpiring", "holder", h.Holder, "serial", h.Serial, "err", err)
+		}
+	}
+	return nil
+}
+
+func splitNames(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return []string{}
+	}
+	parts := strings.Split(raw, "\n")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if s := strings.TrimSpace(p); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func diffNames(prev, next []string) (added, removed []string) {
+	prevSet := make(map[string]bool, len(prev))
+	for _, n := range prev {
+		prevSet[n] = true
+	}
+	nextSet := make(map[string]bool, len(next))
+	for _, n := range next {
+		nextSet[n] = true
+	}
+	added = []string{}
+	for _, n := range next {
+		if !prevSet[n] {
+			added = append(added, n)
+		}
+	}
+	removed = []string{}
+	for _, n := range prev {
+		if !nextSet[n] {
+			removed = append(removed, n)
+		}
+	}
+	return added, removed
+}

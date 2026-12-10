@@ -1,0 +1,14 @@
+{
+  "serial": "d62b29e2c36936029d1da2921bb6e5",
+  "names": [
+    "example.test",
+    "*.example.test",
+    "*.qits.example.test"
+  ],
+  "notBefore": "2026-01-01T00:00:00Z",
+  "notAfter": "2026-01-01T00:00:00Z",
+  "staging": false,
+  "mode": "writer",
+  "holders": [],
+  "temporary": false
+}

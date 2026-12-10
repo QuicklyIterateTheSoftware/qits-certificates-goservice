@@ -1,0 +1,237 @@
+{
+  "consumer": {
+    "name": "qits-certificates-goservice"
+  },
+  "interactions": [
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-events-service",
+            "operationId": "listEvents"
+          },
+          "qits-trigger": {
+            "app": "qits-certificates-goservice",
+            "kind": "schedule",
+            "schedule": "eventstream.Bus.CatchUp(certificates-project-names)"
+          },
+          "qits-via": {
+            "artifact": "qits-eventstream-golib",
+            "repository": "qits-eventstream-golib",
+            "version": "v0.20261209.153558"
+          }
+        }
+      },
+      "description": "eventstream.Bus.CatchUp(certificates-project-names): listEvents (3 names)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no events"
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/events/api/events",
+        "query": {
+          "limit": [
+            "200"
+          ],
+          "name": [
+            "ProjectChanged,ProjectCreated,ProjectDeleted"
+          ],
+          "order": [
+            "stored"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "content": {
+            "events": []
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-events-service",
+            "operationId": "publishEvent"
+          },
+          "qits-trigger": {
+            "app": "qits-certificates-goservice",
+            "call": "eventstream.Bus.Publish",
+            "kind": "call"
+          },
+          "qits-via": {
+            "artifact": "qits-eventstream-golib",
+            "repository": "qits-eventstream-golib",
+            "version": "v0.20261209.153558"
+          }
+        }
+      },
+      "description": "eventstream.Bus.Publish: publishEvent (a new id)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no event with the given id",
+          "params": {
+            "eventId": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "description": null,
+            "environment": null,
+            "name": "DeploymentActive",
+            "occurredAt": "2026-01-01T00:00:00Z",
+            "onBehalfOf": null,
+            "originTraceId": null,
+            "parentId": null,
+            "payload": "{\"application\":\"qits-eventstream-pact\"}",
+            "publisher": "qits-eventstream-golib"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "path": {
+            "expression": "/events/api/events/${eventId}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/events/api/events/00000000-0000-4000-8000-000000000001"
+      },
+      "response": {
+        "status": 201
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-events-service",
+            "operationId": "publishEvent"
+          },
+          "qits-trigger": {
+            "app": "qits-certificates-goservice",
+            "call": "eventstream.Bus.Publish",
+            "kind": "call"
+          },
+          "qits-via": {
+            "artifact": "qits-eventstream-golib",
+            "repository": "qits-eventstream-golib",
+            "version": "v0.20261209.153558"
+          }
+        }
+      },
+      "description": "eventstream.Bus.Publish: publishEvent (a reused id)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "an event with the given id",
+          "params": {
+            "eventId": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "description": null,
+            "environment": null,
+            "name": "DeploymentActive",
+            "occurredAt": "2026-01-01T00:00:00Z",
+            "onBehalfOf": null,
+            "originTraceId": null,
+            "parentId": null,
+            "payload": "{\"application\":\"qits-eventstream-pact\"}",
+            "publisher": "qits-eventstream-golib"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "path": {
+            "expression": "/events/api/events/${eventId}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/events/api/events/00000000-0000-4000-8000-000000000001"
+      },
+      "response": {
+        "status": 400
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    }
+  ],
+  "metadata": {
+    "pactSpecification": {
+      "version": "4.0"
+    }
+  },
+  "provider": {
+    "name": "qits-events-service"
+  }
+}

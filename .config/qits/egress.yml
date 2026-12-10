@@ -1,0 +1,15 @@
+# What qits-egress relays for this application (qits-3257, qits-3708). qits-egress authenticates
+# the call by this service's own `qits` bearer, strips it and injects the Hetzner token it alone
+# holds.
+#
+# `hetzner`: the DNS-01 TXT records of the public certificate's ACME orders,
+# http://<env>-qits-egress:8081/hetzner/v1/zones/<zone>/rrsets... -> https://api.hetzner.cloud/v1/...
+# Every TXT rrset this service creates is labelled qits-owner=qits-certificates; qits-dns leaves
+# such rrsets alone (qits-3256).
+version: 1
+routes:
+  - name: hetzner
+    target: https://api.hetzner.cloud
+    secret: HETZNER_DNS
+    inject: bearer
+    methods: [GET, POST, PUT, DELETE]

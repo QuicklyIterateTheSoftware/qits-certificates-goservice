@@ -1,0 +1,29 @@
+# How qits-deployments deploys qits-certificates-goservice (qits-3708).
+#
+# Replaces Java qits-certificates-service in place via `renamed_from: qits-certificates`:
+# - Pins the existing `qits-certificates-ca` private Docker volume at /work/ca (keeping all
+#   platform CA anchors, keys, ACME account key, and production certificate continuous).
+# - Forces stop-old ordering so two processes never mount /work/ca concurrently.
+# - Copies qits-certificates's settings (QITS_CERTIFICATES_ACME_MODE, QITS_CERTIFICATES_ACME_WRITER).
+# - Preserves the `${QITS_ENVIRONMENT}-qits-certificates` Swarm alias so every consumer dialing
+#   https://<env>-qits-certificates:8443/certificates/api/public-certificate keeps working.
+
+host: certificates
+routes: /certificates
+exposure: private
+
+renamed_from: qits-certificates
+aliases: ${QITS_ENVIRONMENT}-qits-certificates
+
+health_path: /certificates/q/health/ready
+
+volumes: private:ca:/work/ca
+update_order: stop-first
+
+memory: 256m
+
+resources: postgresql:db, postgresql:eventstream:qits_certificates_goservice_eventstream, idp:client
+
+tls: wildcard
+ingress: direct
+certificate_reload: memory
