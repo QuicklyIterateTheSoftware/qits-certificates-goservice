@@ -1,6 +1,6 @@
 {
   "formatVersion": 2,
-  "application": "qits-certificates-goservice",
+  "application": "qits-certificates",
   "entities": [
     {
       "entity": "qits.wohlben.eu/qits-certificates-goservice/internal/store.CertificatesAcmeLease",

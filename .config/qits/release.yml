@@ -2,17 +2,16 @@
 # ci/src/main/resources/release-archetypes/go-service.yml). QA vets and tests every module, checks
 # the sqlc code, and builds the image; a release pushes the image with its SBOM.
 #
-# `provider` stays qits-certificates-service so all 16 deployed consumer pacts continue verifying.
-# After Java qits-certificates-service is decommissioned, a follow-up release takes over
-# `@apidocs/qits-certificates` and `contracts.application: qits-certificates`.
+# The Go service now owns the `certificates` host, OpenAPI docs, and contracts (qits-3708);
+# `provider` remains qits-certificates-service so every deployed consumer pact continues verifying.
 archetype: go-service
 
 artifacts:
   - { type: docker, name: qits/qits-certificates-goservice, sbom: .sbom/sbom.json }
-  - { type: docs, name: "@apidocs/qits-certificates-goservice", path: docs/openapi.yml }
+  - { type: docs, name: "@apidocs/qits-certificates", path: docs/openapi.yml }
 
 contracts:
-  application: qits-certificates-goservice
+  application: qits-certificates
   provider: qits-certificates-service
   golden-masters: { from: golden-masters/, packages: [maven, go] }
   entities: docs/entities.json
