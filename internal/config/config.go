@@ -109,7 +109,7 @@ func Load() (Config, error) {
 		return cfg, err
 	}
 
-	reqRaw := envOr("QITS_CERTIFICATES_LEAF_REQUESTERS", cfg.Environment+"-qits-egress")
+	reqRaw := envOr("QITS_CERTIFICATES_LEAF_REQUESTERS", cfg.Environment+"-qits-egress-goservice")
 	for _, r := range strings.Split(reqRaw, ",") {
 		if t := strings.TrimSpace(r); t != "" {
 			cfg.LeafRequesters = append(cfg.LeafRequesters, t)
@@ -137,7 +137,7 @@ func Load() (Config, error) {
 	}
 	cfg.ACMEReconcileAtStart = envBool("QITS_CERTIFICATES_ACME_RECONCILE_AT_START", true)
 	cfg.HetznerAPIURL = envOr("QITS_CERTIFICATES_ACME_HETZNER_API_URL",
-		fmt.Sprintf("http://%s-qits-egress:8081/hetzner/v1/", cfg.Environment))
+		fmt.Sprintf("http://%s-qits-egress-goservice:8081/hetzner/v1/", cfg.Environment))
 	cfg.HetznerTokenFile = strings.TrimSpace(os.Getenv("QITS_CERTIFICATES_ACME_HETZNER_TOKEN_FILE"))
 	if cfg.ACMEDNSTimeout, err = envDuration("QITS_CERTIFICATES_ACME_DNS_TIMEOUT", 10*time.Minute); err != nil {
 		return cfg, err
