@@ -63,6 +63,12 @@ func TestConsumerPacts(t *testing.T) {
 					if resolved := s.resolveAuth(r.Header.Get("Authorization")); resolved != "" {
 						r.Header.Set("Authorization", resolved)
 					}
+					// Deployed golden-master-derived pacts for getAnchors (e.g. qits-egress-goservice)
+					// expect the JSON golden master without setting an Accept header (pact-ffi
+					// sends */* by default); production keeps text/plain PEM as the default.
+					if acc := r.Header.Get("Accept"); r.URL.Path == "/certificates/api/anchors" && (acc == "" || acc == "*/*") {
+						r.Header.Set("Accept", "application/json")
+					}
 					next.ServeHTTP(w, r)
 				})
 			},
