@@ -19,6 +19,10 @@ type Config struct {
 	Addr    string // plain HTTP (:8080)
 	TLSAddr string // the one TLS port (:443), key API included (qits-3607)
 
+	// LegacyKeyTLSAddr is the old 8443 key listener, kept only while callers move to
+	// the host name (qits-3607 transition); empty turns it off.
+	LegacyKeyTLSAddr string
+
 	CADir     string
 	PublicDir string
 
@@ -87,6 +91,10 @@ func Load() (Config, error) {
 
 	cfg.Addr = envOr("QITS_HTTP_ADDR", ":8080")
 	cfg.TLSAddr = envOr("QITS_TLS_ADDR", ":443")
+	cfg.LegacyKeyTLSAddr = envOr("QITS_KEY_TLS_ADDR", ":8443")
+	if strings.EqualFold(cfg.LegacyKeyTLSAddr, "off") {
+		cfg.LegacyKeyTLSAddr = ""
+	}
 
 	cfg.CADir = envOr("QITS_CERTIFICATES_CA_DIR", "/work/ca")
 	cfg.PublicDir = envOr("QITS_CERTIFICATES_ACME_PUBLIC_DIR", cfg.CADir+"/public")

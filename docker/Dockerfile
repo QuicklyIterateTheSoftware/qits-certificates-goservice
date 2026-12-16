@@ -47,6 +47,6 @@ RUN curl --version >/dev/null \
 COPY --from=build --chown=1001:root /out/qits-certificates-goservice /work/qits-certificates-goservice
 
 ENV HOME=/tmp
-EXPOSE 8080 443
+EXPOSE 8080 8443 443
 USER 1001
 ENTRYPOINT ["/work/qits-certificates-goservice"]

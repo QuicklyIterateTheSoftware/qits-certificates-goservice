@@ -17,7 +17,7 @@ Go implementation of the QITS platform certificate authority, leaf/workload cert
 | Port | Role |
 | --- | --- |
 | `8080` | Plain HTTP (health probes, anchors, internal routes; `/certificates/api/public-certificate` returns `404`) |
-| `443` | The one TLS port (qits-3607): the deployer's `QITS_TLS_CERT_FILE`/`QITS_TLS_KEY_FILE` + live in-memory swap from `PublicCertificates`, 421 host check, and the key API `/certificates/api/public-certificate`. While no certificate is held (a cold boot: the deployer had none to hand over) it serves an ephemeral in-memory platform-CA leaf for the service host name (`QITS_SERVED_HOSTS`, else `certificates.qits.<domain>`), so a client that trusts the platform anchors fetches the first certificate by that name. There is no second TLS port and no `<env>-qits-certificates` alias any more. |
+| `443` | The one TLS port (qits-3607): the deployer's `QITS_TLS_CERT_FILE`/`QITS_TLS_KEY_FILE` + live in-memory swap from `PublicCertificates`, 421 host check, and the key API `/certificates/api/public-certificate`. While no certificate is held (a cold boot: the deployer had none to hand over) it serves an ephemeral in-memory platform-CA leaf for the service host name (`QITS_SERVED_HOSTS`, else `certificates.qits.<domain>`), so a client that trusts the platform anchors fetches the first certificate by that name. Transition (qits-3607): the old `8443` key listener, with a platform-CA leaf for `<env>-qits-certificates` and the alias of that name, stays until every caller dials the host name (`QITS_KEY_TLS_ADDR=off` turns it off). |
 
 ## Build & verify
 

@@ -120,6 +120,16 @@ func run(ctx context.Context) (err error) {
 		log.Error("initial own host certificate issuance failed", "err", err)
 	}
 
+	// qits-3607 transition: the old 8443 key listener keeps its platform-CA certificate for
+	// <env>-qits-certificates until every caller dials the host name; then it goes, with the alias.
+	var legacyCert *tlsserver.HostCertificate
+	if cfg.LegacyKeyTLSAddr != "" {
+		legacyCert = tlsserver.NewHostCertificate([]string{cfg.Environment + "-qits-certificates"}, leaves, nil, log)
+		if err := legacyCert.Ensure(); err != nil {
+			log.Error("initial 8443 legacy key-listener certificate issuance failed", "err", err)
+		}
+	}
+
 	// 4. The one TLS port (443): the deployer's certificate files when it handed them over,
 	// replaced in memory by each newer certificate; the host certificate until one is held.
 	var own443 *publiccert.OwnPublicCertificate
@@ -290,6 +300,14 @@ func run(ctx context.Context) (err error) {
 		}
 	})
 
+	if legacyCert != nil {
+		startTicker(bgCtx, &bgWG, time.Minute, func() {
+			if ensureErr := legacyCert.Ensure(); ensureErr != nil {
+				log.Warn("scheduled 8443 legacy certificate ensure failed", "err", ensureErr)
+			}
+		})
+	}
+
 	// Temporary platform-CA certificate check (1h).
 	startTicker(bgCtx, &bgWG, time.Hour, func() {
 		temporary.EnsureSafely(bgCtx)
@@ -325,24 +343,51 @@ func run(ctx context.Context) (err error) {
 		return fmt.Errorf("listen TLS %s: %w", cfg.TLSAddr, err)
 	}
 
+	var legacyLn net.Listener
+	if legacyCert != nil {
+		if legacyLn, err = net.Listen("tcp", cfg.LegacyKeyTLSAddr); err != nil {
+			_ = plainLn.Close()
+			_ = tlsLn.Close()
+			return fmt.Errorf("listen legacy key TLS %s: %w", cfg.LegacyKeyTLSAddr, err)
+		}
+	}
+
 	log.Info("qits-certificates-goservice listening",
 		"plain", plainLn.Addr().String(),
 		"tls", tlsLn.Addr().String(),
 		"hostNames", hostCert.Names(),
+		"legacyKeyTLS", cfg.LegacyKeyTLSAddr,
 		"acmeMode", cfg.ACMEMode,
 	)
 
-	serveErr := tlsserve.Serve(ctx, publicHandler, tlsserve.Options{
-		Source:        own443,
-		TLSListener:   tlsLn,
-		PlainListener: plainLn,
-		Hosts:         hostCert.Names(),
-		Log:           log,
-		Linger:        15 * time.Second,
-	})
+	serveCtx, serveCancel := context.WithCancel(ctx)
+	defer serveCancel()
+	errCh := make(chan error, 2)
+	running := 1
+	go func() {
+		errCh <- tlsserve.Serve(serveCtx, publicHandler, tlsserve.Options{
+			Source:        own443,
+			TLSListener:   tlsLn,
+			PlainListener: plainLn,
+			Hosts:         hostCert.Names(),
+			Log:           log,
+			Linger:        15 * time.Second,
+		})
+	}()
+	if legacyLn != nil {
+		running++
+		go func() {
+			errCh <- tlsserver.ServeLegacyKeyListener(serveCtx, legacyLn, gated, legacyCert, log)
+		}()
+	}
+	var errs []error
+	for i := 0; i < running; i++ {
+		errs = append(errs, <-errCh)
+		serveCancel()
+	}
 	bgCancel()
 	bgWG.Wait()
-	return serveErr
+	return errors.Join(errs...)
 }
 
 func startTicker(ctx context.Context, wg *sync.WaitGroup, d time.Duration, fn func()) {
