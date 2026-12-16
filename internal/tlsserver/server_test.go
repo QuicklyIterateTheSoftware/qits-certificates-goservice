@@ -1,11 +1,9 @@
 package tlsserver_test
 
 import (
-	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -112,46 +110,5 @@ func TestTLSOnlyAnswers404ForTheKeyPathOnPlainHTTP(t *testing.T) {
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/certificates/api/anchors", nil))
 	if !reached {
 		t.Fatal("other paths on plain HTTP must reach the handler")
-	}
-}
-
-// The qits-3607 transition: the old 8443 listener still answers callers that
-// dial <env>-qits-certificates, with the key path reachable as on 443.
-func TestLegacyKeyListenerServesTheOldNameDuringTheTransition(t *testing.T) {
-	env := testkit.Start(t, testkit.Options{Domain: "example.test"})
-	env.StageAnchors(t, testkit.ActiveFixtureID)
-	legacy := tlsserver.NewHostCertificate([]string{"dev-qits-certificates"}, env.Leaves, env.Clock.Now, nil)
-	if err := legacy.Ensure(); err != nil {
-		t.Fatal(err)
-	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() {
-		done <- tlsserver.ServeLegacyKeyListener(ctx, ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !tlsserver.IsTLS(r.Context()) {
-				w.WriteHeader(http.StatusNotFound)
-			}
-		}), legacy, nil)
-	}()
-	roots := x509.NewCertPool()
-	roots.AppendCertsFromPEM([]byte(env.Anchors.Bundle().PEM))
-	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{
-		RootCAs: roots, ServerName: "dev-qits-certificates", Time: env.Clock.Now,
-	}}}
-	resp, err := client.Get("https://" + ln.Addr().String() + "/certificates/api/public-certificate")
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("legacy listener = %d, want 200", resp.StatusCode)
-	}
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatal(err)
 	}
 }

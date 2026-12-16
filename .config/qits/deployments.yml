@@ -5,17 +5,15 @@
 #   platform CA anchors, keys, ACME account key, and production certificate continuous).
 # - Forces stop-old ordering so two processes never mount /work/ca concurrently.
 # - Copies qits-certificates's settings (QITS_CERTIFICATES_ACME_MODE, QITS_CERTIFICATES_ACME_WRITER).
-# - Serves everything, the key API included, on its TLS port by its host name
-#   (https://certificates.qits.<domain>, qits-3607). TRANSITION: the
-#   `${QITS_ENVIRONMENT}-qits-certificates` alias and the 8443 key listener it names stay until
-#   every caller dials the host name; then both go in one change.
+# - Serves everything, the key API included, on one TLS port by its host name
+#   (https://certificates.qits.<domain>, qits-3607): the `${QITS_ENVIRONMENT}-qits-certificates`
+#   alias and the 8443 listener it named are gone.
 
 host: certificates
 routes: /certificates
 exposure: private
 
 renamed_from: qits-certificates
-aliases: ${QITS_ENVIRONMENT}-qits-certificates
 
 health_path: /certificates/q/health/ready
 

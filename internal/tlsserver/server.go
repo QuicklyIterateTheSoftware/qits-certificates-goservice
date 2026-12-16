@@ -12,7 +12,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"log/slog"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -175,42 +174,4 @@ func (o *HostCertificate) GetCertificate(_ *tls.ClientHelloInfo) (*tls.Certifica
 		return nil, errors.New("own host certificate not yet issued")
 	}
 	return h.cert, nil
-}
-
-// ServeLegacyKeyListener runs the old 8443 key listener for the duration of the
-// qits-3607 transition: callers released before it still dial
-// https://<env>-qits-certificates:8443, and the new ones dial the service host
-// name on 443. Every request is marked as TLS. It goes away, with the alias,
-// once no caller dials 8443.
-func ServeLegacyKeyListener(ctx context.Context, ln net.Listener, handler http.Handler, cert *HostCertificate, log *slog.Logger) error {
-	if log == nil {
-		log = slog.Default()
-	}
-	tlsCfg := &tls.Config{
-		MinVersion:     tls.VersionTLS12,
-		GetCertificate: cert.GetCertificate,
-		NextProtos:     []string{"h2", "http/1.1"},
-	}
-	srv := &http.Server{
-		Handler:           AsTLS(handler),
-		TLSConfig:         tlsCfg,
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-	errCh := make(chan error, 1)
-	go func() { errCh <- srv.Serve(tls.NewListener(ln, tlsCfg)) }()
-	select {
-	case err := <-errCh:
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return err
-	case <-ctx.Done():
-		shutCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutCtx)
-		if err := <-errCh; err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return err
-		}
-		return nil
-	}
 }
