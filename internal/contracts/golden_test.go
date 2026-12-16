@@ -80,7 +80,7 @@ func TestGoldenMasters(t *testing.T) {
 				}
 				s.reset()
 				setup := setupFn()
-				replayGolden(t, env.KeyURL, s, dir, st.Name, setup, op)
+				replayGolden(t, env.TLSURL, s, dir, st.Name, setup, op)
 			})
 		}
 	}

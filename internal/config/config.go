@@ -16,9 +16,8 @@ type Config struct {
 	Domain      string
 	Environment string
 
-	Addr       string // plain HTTP (:8080)
-	KeyTLSAddr string // 8443 platform-CA key listener (:8443)
-	TLSAddr    string // 443 wildcard direct-ingress listener (:443)
+	Addr    string // plain HTTP (:8080)
+	TLSAddr string // the one TLS port (:443), key API included (qits-3607)
 
 	CADir     string
 	PublicDir string
@@ -87,7 +86,6 @@ func Load() (Config, error) {
 	cfg.Environment = envOr("QITS_ENVIRONMENT", "dev")
 
 	cfg.Addr = envOr("QITS_HTTP_ADDR", ":8080")
-	cfg.KeyTLSAddr = envOr("QITS_KEY_TLS_ADDR", ":8443")
 	cfg.TLSAddr = envOr("QITS_TLS_ADDR", ":443")
 
 	cfg.CADir = envOr("QITS_CERTIFICATES_CA_DIR", "/work/ca")

@@ -271,7 +271,7 @@ paths:
         - qits:system
   /certificates/api/public-certificate:
     get:
-      summary: "The public certificate with its key; on the 8443 TLS listener only,\
+      summary: "The public certificate with its key; on the TLS port (443) only,\
         \ for an application's qits:system bearer"
       operationId: getPublicCertificate
       parameters:
@@ -303,7 +303,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorBody"
         "404":
-          description: Asked on plain HTTP (8080) rather than the 8443 TLS listener
+          description: Asked on plain HTTP (8080) rather than the TLS port (443)
           content:
             application/json:
               schema:

@@ -112,19 +112,24 @@ func run(ctx context.Context) (err error) {
 		log.Error("startup anchor tick failed; readiness will report DOWN", "err", startErr)
 	}
 
-	// 3. Issue own 8443 server certificate (ephemeral EC P-256 leaf signed by ACTIVE anchor).
-	own8443 := tlsserver.NewOwnServerCertificate(cfg.Environment, leaves, nil, log)
-	if err := own8443.Ensure(); err != nil {
-		log.Error("initial 8443 server certificate issuance failed", "err", err)
+	// 3. Issue the own host certificate (ephemeral EC P-256 leaf signed by the ACTIVE anchor)
+	// for certificates.qits.<domain>: the TLS port serves it while no public or temporary
+	// certificate is held, so a cold boot can fetch its first certificate (qits-3607).
+	hostCert := tlsserver.NewHostCertificate(tlsserver.HostNames(cfg.Domain, cfg.Ingress.ServedHosts), leaves, nil, log)
+	if err := hostCert.Ensure(); err != nil {
+		log.Error("initial own host certificate issuance failed", "err", err)
 	}
 
-	// 4. Load initial 443 wildcard certificate if direct-ingress TLS files are present.
+	// 4. The one TLS port (443): the deployer's certificate files when it handed them over,
+	// replaced in memory by each newer certificate; the host certificate until one is held.
 	var own443 *publiccert.OwnPublicCertificate
 	if cfg.Ingress.TLS && (cfg.Ingress.CertFile != "" || cfg.Ingress.KeyFile != "") {
-		own443, err = publiccert.LoadOwnPublicCertificate(cfg.Ingress.CertFile, cfg.Ingress.KeyFile, cfg.Ingress.ServedHosts, nil, log)
+		own443, err = publiccert.LoadOwnPublicCertificate(cfg.Ingress.CertFile, cfg.Ingress.KeyFile, cfg.Ingress.ServedHosts, hostCert, nil, log)
 		if err != nil {
 			return fmt.Errorf("load 443 TLS certificate: %w", err)
 		}
+	} else {
+		own443 = publiccert.NewOwnPublicCertificate(cfg.Ingress.ServedHosts, hostCert, nil, log)
 	}
 
 	// 5. Open eventstream DB & initialize eventstream bus (if enabled).
@@ -254,8 +259,9 @@ func run(ctx context.Context) (err error) {
 		Domain:   cfg.Domain,
 	})
 
-	// On 8080 and 443, GET /certificates/api/public-certificate answers 404 BEFORE auth.
-	publicHandler := tlsserver.KeyListenerOnly(gated)
+	// On plain 8080, GET /certificates/api/public-certificate answers 404 BEFORE auth; the key
+	// is served on the TLS port only.
+	publicHandler := tlsserver.TLSOnly(gated)
 
 	// 9. Start background loops.
 	bgCtx, bgCancel := context.WithCancel(ctx)
@@ -277,10 +283,10 @@ func run(ctx context.Context) (err error) {
 		}
 	})
 
-	// Own 8443 server leaf renewal check (1m).
+	// Own host certificate renewal check (1m).
 	startTicker(bgCtx, &bgWG, time.Minute, func() {
-		if ensureErr := own8443.Ensure(); ensureErr != nil {
-			log.Warn("scheduled 8443 certificate ensure failed", "err", ensureErr)
+		if ensureErr := hostCert.Ensure(); ensureErr != nil {
+			log.Warn("scheduled own host certificate ensure failed", "err", ensureErr)
 		}
 	})
 
@@ -308,62 +314,35 @@ func run(ctx context.Context) (err error) {
 		})
 	}()
 
-	// 10. Start listeners: :8080 (plain), :443 (wildcard direct ingress), :8443 (key listener).
+	// 10. Start listeners: :8080 (plain) and :443 (the one TLS port, qits-3607).
 	plainLn, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		return fmt.Errorf("listen plain %s: %w", cfg.Addr, err)
 	}
-	keyLn, err := net.Listen("tcp", cfg.KeyTLSAddr)
+	tlsLn, err := net.Listen("tcp", cfg.TLSAddr)
 	if err != nil {
 		_ = plainLn.Close()
-		return fmt.Errorf("listen key TLS %s: %w", cfg.KeyTLSAddr, err)
-	}
-
-	opts := tlsserve.Options{
-		PlainListener: plainLn,
-		Log:           log,
-		Linger:        15 * time.Second,
-		ShutdownDelay: -1,
-	}
-	var has443 bool
-	if own443 != nil {
-		tl, err := net.Listen("tcp", cfg.TLSAddr)
-		if err != nil {
-			_ = plainLn.Close()
-			_ = keyLn.Close()
-			return fmt.Errorf("listen wildcard TLS %s: %w", cfg.TLSAddr, err)
-		}
-		opts.Source = own443
-		opts.TLSListener = tl
-		opts.ShutdownDelay = 0
-		has443 = true
+		return fmt.Errorf("listen TLS %s: %w", cfg.TLSAddr, err)
 	}
 
 	log.Info("qits-certificates-goservice listening",
 		"plain", plainLn.Addr().String(),
-		"keyTLS", keyLn.Addr().String(),
-		"wildcardTLS", has443,
+		"tls", tlsLn.Addr().String(),
+		"hostNames", hostCert.Names(),
 		"acmeMode", cfg.ACMEMode,
 	)
 
-	serveCtx, serveCancel := context.WithCancel(ctx)
-	defer serveCancel()
-
-	errCh := make(chan error, 2)
-	go func() {
-		errCh <- tlsserve.Serve(serveCtx, publicHandler, opts)
-	}()
-	go func() {
-		errCh <- tlsserver.ServeKeyListener(serveCtx, keyLn, gated, own8443, log)
-	}()
-
-	firstErr := <-errCh
-	serveCancel()
-	secondErr := <-errCh
+	serveErr := tlsserve.Serve(ctx, publicHandler, tlsserve.Options{
+		Source:        own443,
+		TLSListener:   tlsLn,
+		PlainListener: plainLn,
+		Hosts:         hostCert.Names(),
+		Log:           log,
+		Linger:        15 * time.Second,
+	})
 	bgCancel()
 	bgWG.Wait()
-
-	return errors.Join(firstErr, secondErr)
+	return serveErr
 }
 
 func startTicker(ctx context.Context, wg *sync.WaitGroup, d time.Duration, fn func()) {

@@ -1,6 +1,6 @@
 // Package testkit runs qits-certificates-goservice in tests: a fake idp
 // minting real RS256 bearers, an isolated schema on pgtest's embedded Postgres,
-// temp CA/public directories, and both plain (8080) and key-listener (8443)
+// temp CA/public directories, and both plain (8080) and TLS-port (443)
 // HTTP test servers.
 package testkit
 
@@ -189,8 +189,8 @@ type Options struct {
 
 // Env is a running in-process test instance of qits-certificates-goservice.
 type Env struct {
-	KeyURL      string // serves GET /certificates/api/public-certificate (simulates 8443)
-	PlainURL    string // blocks GET /certificates/api/public-certificate with 404 (simulates 8080/443)
+	TLSURL      string // serves GET /certificates/api/public-certificate (simulates the TLS port, 443)
+	PlainURL    string // blocks GET /certificates/api/public-certificate with 404 (simulates plain 8080)
 	CADir       string
 	PublicDir   string
 	Pool        *db.Pool
@@ -297,14 +297,14 @@ func Start(t testing.TB, opts Options) *Env {
 		})
 	}
 
-	keySrv := httptest.NewServer(tlsserver.MarkKeyListener(base))
-	t.Cleanup(keySrv.Close)
+	tlsSrv := httptest.NewServer(tlsserver.AsTLS(base))
+	t.Cleanup(tlsSrv.Close)
 
-	plainSrv := httptest.NewServer(tlsserver.KeyListenerOnly(base))
+	plainSrv := httptest.NewServer(tlsserver.TLSOnly(base))
 	t.Cleanup(plainSrv.Close)
 
 	return &Env{
-		KeyURL:      keySrv.URL,
+		TLSURL:      tlsSrv.URL,
 		PlainURL:    plainSrv.URL,
 		CADir:       caDir,
 		PublicDir:   publicDir,

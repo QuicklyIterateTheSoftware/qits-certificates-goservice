@@ -318,7 +318,7 @@ type IssuedLeaf struct {
 	Cert        *x509.Certificate
 }
 
-// Leaves signs leaf certificates (external leaves, own 8443 server cert, and
+// Leaves signs leaf certificates (external leaves, the own host certificate, and
 // temporary platform-CA public certificates) and audits every decision.
 type Leaves struct {
 	anchors  *Anchors
@@ -397,9 +397,13 @@ func (l *Leaves) Issue(requester, csrPEM string) (*IssuedLeaf, error) {
 	return l.signNames(requester, names, csr.PublicKey, l.validity)
 }
 
-// IssueOwn signs a leaf for this service's own 8443 key listener (<env>-qits-certificates).
-func (l *Leaves) IssueOwn(dnsName string, pub crypto.PublicKey) (*IssuedLeaf, error) {
-	return l.signNames("self", []string{dnsName}, pub, l.validity)
+// IssueOwn signs a leaf for this service's own host names (certificates.qits.<domain>),
+// served on its TLS port until a public or temporary certificate is held (qits-3607).
+func (l *Leaves) IssueOwn(dnsNames []string, pub crypto.PublicKey) (*IssuedLeaf, error) {
+	if len(dnsNames) == 0 {
+		return nil, &LeafRefusedError{Kind: RefusalCSR, Reason: "no names for the own host certificate"}
+	}
+	return l.signNames("self", dnsNames, pub, l.validity)
 }
 
 // IssueTemporaryPublic signs a temporary platform-CA public certificate for all

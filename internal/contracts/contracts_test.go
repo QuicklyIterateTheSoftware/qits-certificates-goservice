@@ -56,7 +56,7 @@ func TestConsumerPacts(t *testing.T) {
 	}
 	contracts.Verify(t, contracts.Options{
 		Request: provider.VerifyRequest{
-			ProviderBaseURL: env.KeyURL,
+			ProviderBaseURL: env.TLSURL,
 			StateHandlers:   handlers,
 			RequestFilter: func(next http.Handler) http.Handler {
 				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -5,15 +5,15 @@
 #   platform CA anchors, keys, ACME account key, and production certificate continuous).
 # - Forces stop-old ordering so two processes never mount /work/ca concurrently.
 # - Copies qits-certificates's settings (QITS_CERTIFICATES_ACME_MODE, QITS_CERTIFICATES_ACME_WRITER).
-# - Preserves the `${QITS_ENVIRONMENT}-qits-certificates` Swarm alias so every consumer dialing
-#   https://<env>-qits-certificates:8443/certificates/api/public-certificate keeps working.
+# - Serves everything, the key API included, on one TLS port by its host name
+#   (https://certificates.qits.<domain>, qits-3607): the `${QITS_ENVIRONMENT}-qits-certificates`
+#   alias and the 8443 listener it named are gone.
 
 host: certificates
 routes: /certificates
 exposure: private
 
 renamed_from: qits-certificates
-aliases: ${QITS_ENVIRONMENT}-qits-certificates
 
 health_path: /certificates/q/health/ready
 

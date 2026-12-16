@@ -15,12 +15,12 @@ import (
 
 func TestMain(m *testing.M) { testkit.Main(m) }
 
-func TestKeyListenerOnlyReturns404BeforeAuthOnPlainAnd443(t *testing.T) {
+func TestPublicCertificateOnlyOnTLSPort(t *testing.T) {
 	env := testkit.Start(t, testkit.Options{UseIngressGate: true})
 	env.StageAnchors(t, testkit.ActiveFixtureID)
 	env.ServePublicFixture(t)
 
-	// Without ANY Authorization header on plain/443 listener, must return 404 (never 401/200, never private key).
+	// Without ANY Authorization header on the plain listener, must return 404 (never 401/200, never private key).
 	for _, path := range []string{"/certificates/api/public-certificate", "/certificates/api/public-certificate/"} {
 		resp, err := http.Get(env.PlainURL + path)
 		if err != nil {
@@ -36,12 +36,12 @@ func TestKeyListenerOnlyReturns404BeforeAuthOnPlainAnd443(t *testing.T) {
 		}
 	}
 
-	// Same path on key listener (8443) with valid application bearer succeeds with 200 and serves key.
+	// Same path on the TLS port (443) with valid application bearer succeeds with 200 and serves key.
 	tok := env.Idp.Mint(t, []string{auth.RoleSystem, "clients/dev-qits-edge"}, map[string]any{
 		"sub":     "dev-qits-edge",
 		"project": "*",
 	})
-	req, _ := http.NewRequest(http.MethodGet, env.KeyURL+"/certificates/api/public-certificate", nil)
+	req, _ := http.NewRequest(http.MethodGet, env.TLSURL+"/certificates/api/public-certificate", nil)
 	req.Header.Set("Authorization", "Bearer "+tok)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -50,16 +50,16 @@ func TestKeyListenerOnlyReturns404BeforeAuthOnPlainAnd443(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET public-certificate on 8443 = %d, want 200; body=%s", resp.StatusCode, string(body))
+		t.Fatalf("GET public-certificate on the TLS port = %d, want 200; body=%s", resp.StatusCode, string(body))
 	}
 	if !strings.Contains(string(body), "BEGIN PRIVATE KEY") {
-		t.Fatalf("expected PKCS#8 PRIVATE KEY on 8443")
+		t.Fatalf("expected PKCS#8 PRIVATE KEY on the TLS port")
 	}
 
 	// Subsequent request with matching If-None-Match (with colons/uppercase/leading zeros) returns 304 and records holder.
 	var dto api.PublicCertificateDto
 	_ = json.Unmarshal(body, &dto)
-	req2, _ := http.NewRequest(http.MethodGet, env.KeyURL+"/certificates/api/public-certificate", nil)
+	req2, _ := http.NewRequest(http.MethodGet, env.TLSURL+"/certificates/api/public-certificate", nil)
 	req2.Header.Set("Authorization", "Bearer "+tok)
 	req2.Header.Set("If-None-Match", `"00`+strings.ToUpper(dto.Serial)+`"`)
 	resp2, err := http.DefaultClient.Do(req2)

@@ -22,18 +22,40 @@ type heldWildcard struct {
 	temporary bool
 }
 
-// OwnPublicCertificate implements tlsserve.CertSource for port 443. It starts
-// from the deployer's QITS_TLS_CERT_FILE / QITS_TLS_KEY_FILE secrets and takes
-// each newer non-staging certificate directly from PublicCertificates in memory.
+// CertSource gives a certificate per handshake (tlsserve.CertSource).
+type CertSource interface {
+	GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error)
+}
+
+// OwnPublicCertificate implements tlsserve.CertSource for port 443, the
+// service's one TLS port (qits-3607). It starts from the deployer's
+// QITS_TLS_CERT_FILE / QITS_TLS_KEY_FILE secrets when it was handed them, and
+// takes each newer non-staging certificate directly from PublicCertificates in
+// memory. While it holds none (a cold boot: no certificate exists for the
+// deployer to hand over), each handshake gets the fallback, the platform-CA
+// certificate for the service's own host name.
 type OwnPublicCertificate struct {
 	servedHosts []string
+	fallback    CertSource
 	now         func() time.Time
 	log         *slog.Logger
 	current     atomic.Pointer[heldWildcard]
 }
 
+// NewOwnPublicCertificate returns an OwnPublicCertificate that holds nothing
+// yet: it serves fallback until the first certificate is offered.
+func NewOwnPublicCertificate(servedHosts []string, fallback CertSource, now func() time.Time, log *slog.Logger) *OwnPublicCertificate {
+	if now == nil {
+		now = func() time.Time { return time.Now().UTC() }
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	return &OwnPublicCertificate{servedHosts: servedHosts, fallback: fallback, now: now, log: log}
+}
+
 // LoadOwnPublicCertificate loads the initial 443 TLS pair from certFile and keyFile.
-func LoadOwnPublicCertificate(certFile, keyFile string, servedHosts []string, now func() time.Time, log *slog.Logger) (*OwnPublicCertificate, error) {
+func LoadOwnPublicCertificate(certFile, keyFile string, servedHosts []string, fallback CertSource, now func() time.Time, log *slog.Logger) (*OwnPublicCertificate, error) {
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
@@ -51,6 +73,7 @@ func LoadOwnPublicCertificate(certFile, keyFile string, servedHosts []string, no
 
 	o := &OwnPublicCertificate{
 		servedHosts: servedHosts,
+		fallback:    fallback,
 		now:         now,
 		log:         log,
 	}
@@ -76,10 +99,13 @@ func LoadOwnPublicCertificate(certFile, keyFile string, servedHosts []string, no
 	}
 }
 
-// GetCertificate implements tlsserve.CertSource.
-func (o *OwnPublicCertificate) GetCertificate(_ *tls.ClientHelloInfo) (*tls.Certificate, error) {
+// GetCertificate implements tlsserve.CertSource: the held certificate, else the fallback.
+func (o *OwnPublicCertificate) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 	h := o.current.Load()
 	if h == nil || h.cert == nil {
+		if o.fallback != nil {
+			return o.fallback.GetCertificate(hello)
+		}
 		return nil, errors.New("no 443 TLS certificate held")
 	}
 	return h.cert, nil

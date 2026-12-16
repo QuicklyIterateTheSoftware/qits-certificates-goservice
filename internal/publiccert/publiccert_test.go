@@ -2,6 +2,7 @@ package publiccert_test
 
 import (
 	"context"
+	"crypto/tls"
 	"os"
 	"path/filepath"
 	"testing"
@@ -90,6 +91,7 @@ func TestTemporaryToTrustedSwapEventsAndOwn443(t *testing.T) {
 		filepath.Join(fixDir, "chain.pem"),
 		filepath.Join(fixDir, "key.pem"),
 		[]string{"certificates.qits.example.test"},
+		nil,
 		func() time.Time { return time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC) },
 		nil,
 	)
@@ -199,5 +201,40 @@ func TestFlywayCutoverMigrationsHelper(t *testing.T) {
 	var hasFlyway bool
 	if err := pool.QueryRow(ctx, `select exists (select 1 from information_schema.tables where table_schema = current_schema() and table_name = 'flyway_schema_history')`).Scan(&hasFlyway); err != nil || hasFlyway {
 		t.Fatalf("expected flyway_schema_history removed, exists=%v err=%v", hasFlyway, err)
+	}
+}
+
+type fixedSource struct{ cert *tls.Certificate }
+
+func (f fixedSource) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	return f.cert, nil
+}
+
+// A cold boot (qits-3607): nothing was handed over, so 443 serves the fallback
+// (the own platform-CA host certificate) until the temporary certificate is
+// offered, which then replaces it.
+func TestOwn443ServesFallbackUntilTheFirstCertificate(t *testing.T) {
+	env := testkit.Start(t, testkit.Options{Domain: "example.test"})
+	env.StageAnchors(t, testkit.ActiveFixtureID)
+	ctx := context.Background()
+
+	fallback := &tls.Certificate{}
+	own443 := publiccert.NewOwnPublicCertificate([]string{"certificates.qits.example.test"}, fixedSource{fallback}, env.Clock.Now, nil)
+	if got, err := own443.GetCertificate(nil); err != nil || got != fallback {
+		t.Fatalf("before any certificate: got %p, %v; want the fallback", got, err)
+	}
+
+	certs := publiccert.NewPublicCertificates(env.PublicDir, acme.ModeProduction, env.Pool, nil, nil, own443, nil, env.Clock.Now, nil)
+	temp := publiccert.NewTemporaryCertificate(true, 14*24*time.Hour, certs, env.Leaves, env.Manager.DesiredNames, env.Clock.Now, nil)
+	made := temp.EnsureSafely(ctx)
+	if made == nil || !made.Temporary {
+		t.Fatalf("expected a temporary certificate, got %+v", made)
+	}
+	if own443.Serial() != made.Serial {
+		t.Fatalf("443 serves %q, want the temporary %q", own443.Serial(), made.Serial)
+	}
+	got, err := own443.GetCertificate(nil)
+	if err != nil || got == fallback {
+		t.Fatalf("after the temporary certificate: got the fallback (%v)", err)
 	}
 }

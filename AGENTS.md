@@ -2,7 +2,7 @@
 
 ## Conventions
 
-- **Never leak private key material** into logs, health checks, error bodies, or any endpoint other than `GET /certificates/api/public-certificate` on `:8443`.
+- **Never leak private key material** into logs, health checks, error bodies, or any endpoint other than `GET /certificates/api/public-certificate` on the TLS port `:443`.
 - **On-disk volume compatibility (`/work/ca`)**:
   - Anchors live under `/work/ca/anchors/<uuidv7>/{cert.pem,key.pem,state.json}` with atomic `0600` temp-file writes, `fsync`, `chmod`, and `rename()`. Unreadable directories are logged at `ERROR` and never deleted.
   - Anchor private keys are never cached in memory; `Anchors.Signer()` reads and verifies `key.pem` from disk on every signing call.

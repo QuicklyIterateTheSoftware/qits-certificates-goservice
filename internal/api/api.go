@@ -363,8 +363,8 @@ func (h Handler) issueWorkloadCertificate(w http.ResponseWriter, r *http.Request
 // --- GET /certificates/api/public-certificate ------------------------------------------------
 
 func (h Handler) getPublicCertificate(w http.ResponseWriter, r *http.Request) {
-	// Defense in depth: KeyListenerOnly already enforces 404 before auth on 8080/443.
-	if !tlsserver.IsKeyListener(r.Context()) {
+	// Defense in depth: TLSOnly already enforces 404 before auth on plain 8080.
+	if !tlsserver.IsTLS(r.Context()) {
 		writeJSON(w, http.StatusNotFound, ErrorBody{Error: "not found"})
 		return
 	}
