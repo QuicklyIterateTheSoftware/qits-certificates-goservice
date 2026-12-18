@@ -308,6 +308,9 @@ func run(ctx context.Context) (err error) {
 	startTicker(bgCtx, &bgWG, time.Hour, func() {
 		temporary.EnsureSafely(bgCtx)
 		temporary.EnsureOwnSets(bgCtx)
+		if err := publicCerts.PassTemporaryHolders(bgCtx); err != nil {
+			log.Warn("temporary holder pass failed", "err", err)
+		}
 	})
 
 	// Periodic ACME reconcile (12h) + optional startup debounced reconcile.

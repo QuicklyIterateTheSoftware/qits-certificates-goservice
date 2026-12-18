@@ -350,4 +350,70 @@ func TestExpiringHoldersPerSet(t *testing.T) {
 	}
 }
 
+// PassTemporaryHolders tells holders of a temporary serial once the set's
+// current pair is trusted, and nobody else: a holder on an older trusted serial
+// is left to the daily expiring pass.
+func TestPassTemporaryHoldersTellsOnlyTemporaryHolders(t *testing.T) {
+	f := newOwnFixture(t, 20)
+	set, _, err := f.certs.RegisterOwnSet(f.ctx, "qits-public", []string{"public.qits.wohlben.eu"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := f.temp.EnsureSet(f.ctx, set)
+	if tmp == nil {
+		t.Fatal("no temporary pair")
+	}
+	// Still temporary: nothing to tell.
+	if err := f.certs.RecordHolderAcknowledgement(f.ctx, "application:qits-public", tmp.Serial); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.certs.PassTemporaryHolders(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	expiringOf := func() []publiccert.CertificateExpiringPayload {
+		var out []publiccert.CertificateExpiringPayload
+		for _, ev := range f.pub.events {
+			if p, ok := ev.Payload.(publiccert.CertificateExpiringPayload); ok && p.Set == "qits-public" {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	if got := expiringOf(); len(got) != 0 {
+		t.Fatalf("a temporary current pair told holders: %+v", got)
+	}
+
+	f.mgr.Reconcile(f.ctx) // the trusted pair arrives
+	first := set.Trusted()
+	if first == nil {
+		t.Fatal("no trusted pair")
+	}
+	// A second trusted pair, so first is an older trusted serial.
+	if _, _, err := f.certs.RegisterOwnSet(f.ctx, "qits-public", []string{"public.qits.wohlben.eu", "public.dev.qits.wohlben.eu"}); err != nil {
+		t.Fatal(err)
+	}
+	f.mgr.Reconcile(f.ctx)
+	current := set.Trusted()
+	if current == nil || current.Serial == first.Serial {
+		t.Fatalf("no second trusted pair: %+v", current)
+	}
+	if err := f.certs.RecordHolderAcknowledgement(f.ctx, "application:old", first.Serial); err != nil {
+		t.Fatal(err)
+	}
+	f.pub.events = nil
+	// The holder is on the temporary serial of the set again (a deploy that raced the issue).
+	if err := f.certs.RecordHolderAcknowledgement(f.ctx, "application:qits-public", tmp.Serial); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.certs.PassTemporaryHolders(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := expiringOf()
+	if len(got) != 1 || got[0].Holder != "application:qits-public" || got[0].Serial != tmp.Serial ||
+		got[0].CurrentSerial != current.Serial || got[0].Set != "qits-public" {
+		t.Fatalf("PassTemporaryHolders events: %+v", got)
+	}
+}
+
 func newTextLogger(w io.Writer) *slog.Logger { return slog.New(slog.NewTextHandler(w, nil)) }

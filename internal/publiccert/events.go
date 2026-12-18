@@ -213,11 +213,29 @@ func (e *ExpiringHolders) Pass(ctx context.Context, current *acme.LoadedPair) er
 // PassSet checks every holder of set's serials against current, the set's
 // served pair, and publishes CertificateExpiring as due.
 func (e *ExpiringHolders) PassSet(ctx context.Context, set string, current *acme.LoadedPair) error {
+	return e.passSet(ctx, set, current, false)
+}
+
+// PassSetTemporaryOnly is PassSet restricted to holders whose held serial is a
+// temporary platform-CA serial, and only while current is not temporary. It is
+// cheap enough to run hourly: a holder that took a temporary pair while the real
+// certificate was being issued learns of the replacement without waiting for the
+// daily expiring pass. It logs none of PassSet's service-level warnings.
+func (e *ExpiringHolders) PassSetTemporaryOnly(ctx context.Context, set string, current *acme.LoadedPair) error {
+	if current == nil || current.Temporary {
+		return nil
+	}
+	return e.passSet(ctx, set, current, true)
+}
+
+func (e *ExpiringHolders) passSet(ctx context.Context, set string, current *acme.LoadedPair, temporaryOnly bool) error {
 	if current == nil || e.pool == nil {
 		return nil
 	}
 	now := e.now().UTC()
-	if current.Temporary {
+	if temporaryOnly {
+		// the service-level warnings belong to the daily pass
+	} else if current.Temporary {
 		e.log.Warn("The public certificate served is the TEMPORARY platform-CA certificate",
 			"set", set, "serial", current.Serial, "notAfter", current.NotAfter)
 	} else if !now.Before(current.NotAfter.Add(-expiringLeadWindow)) {
@@ -240,6 +258,9 @@ func (e *ExpiringHolders) PassSet(ctx context.Context, set string, current *acme
 				continue
 			}
 			return err
+		}
+		if temporaryOnly && !acme.IsTemporaryIssuer(held.Issuer) {
+			continue
 		}
 		notAfter := held.NotAfter.Time.UTC()
 		from := notAfter.Add(-expiringLeadWindow)

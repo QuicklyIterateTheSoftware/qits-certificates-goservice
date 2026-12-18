@@ -398,6 +398,25 @@ func (p *PublicCertificates) ListHoldersOfSet(ctx context.Context, set string) (
 	return out, nil
 }
 
+// PassTemporaryHolders runs the temporary-only pass of ExpiringHolders over the
+// wildcard and every own set whose current pair is not temporary, so a holder
+// that took a temporary pair is told when the real one has arrived.
+func (p *PublicCertificates) PassTemporaryHolders(ctx context.Context) error {
+	if p.expiring == nil {
+		return nil
+	}
+	var errs []error
+	if err := p.expiring.PassSetTemporaryOnly(ctx, WildcardSet, p.wildcard.Current()); err != nil {
+		errs = append(errs, err)
+	}
+	for _, set := range p.OwnSets() {
+		if err := p.expiring.PassSetTemporaryOnly(ctx, set.name, set.Current()); err != nil {
+			errs = append(errs, fmt.Errorf("own set %s: %w", set.name, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // PassExpiring runs ExpiringHolders over the wildcard and every own set.
 func (p *PublicCertificates) PassExpiring(ctx context.Context) error {
 	if p.expiring == nil {

@@ -136,8 +136,10 @@ func TestOwnSetServedToItsApplicationAndDropped(t *testing.T) {
 		!strings.Contains(registered.Key, "BEGIN PRIVATE KEY") {
 		t.Fatalf("PUT body: %+v", registered)
 	}
-	// The registrar is not recorded as a holder.
-	if hs, _ := env.PublicCerts.ListHoldersOfSet(ctx, "qits-public"); len(hs) != 0 {
+	// The application the PUT answers is recorded as holder of the returned serial,
+	// so it is told when its temporary pair is replaced.
+	if hs, _ := env.PublicCerts.ListHoldersOfSet(ctx, "qits-public"); len(hs) != 1 ||
+		hs[0].Holder != "application:qits-public" || hs[0].Serial != registered.Serial {
 		t.Fatalf("holders after PUT: %+v", hs)
 	}
 	ownDir := filepath.Join(env.PublicDir, "own", "qits-public")
@@ -199,8 +201,8 @@ func TestOwnSetServedToItsApplicationAndDropped(t *testing.T) {
 		!slices.Equal(st.OwnSets[0].Names, []string{"public.qits.wohlben.eu"}) {
 		t.Fatalf("status own sets: %+v", st.OwnSets)
 	}
-	// qits-public was served both of its serials and has acknowledged neither yet.
-	if hs := st.OwnSets[0].Holders; len(hs) != 2 || hs[0].Holder != "application:qits-public" || hs[1].Holder != "application:qits-public" {
+	// Each PUT acknowledged the serial it returned, replacing the earlier one: qits-public holds the latest.
+	if hs := st.OwnSets[0].Holders; len(hs) != 1 || hs[0].Holder != "application:qits-public" || hs[0].Serial != changed.Serial {
 		t.Fatalf("status own set holders: %+v", hs)
 	}
 

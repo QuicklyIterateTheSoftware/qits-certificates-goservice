@@ -640,6 +640,11 @@ func (h Handler) registerOwnCertificate(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusServiceUnavailable, ErrorBody{Error: "no certificate yet"})
 		return
 	}
+	// The deployer deploys this pair; recording it as the holder lets the
+	// CertificateExpiring passes tell it when a temporary pair is replaced.
+	if err := h.PublicCerts.RecordHolderAcknowledgement(r.Context(), "application:"+application, held.Serial); err != nil {
+		h.Log.Warn("record own certificate holder failed", "set", application, "serial", held.Serial, "err", err)
+	}
 	h.auditOwn("REGISTERED", principal, application, held.Serial, "")
 	w.Header().Set("ETag", `"`+held.Serial+`"`)
 	writeJSON(w, http.StatusOK, toPublicCertificateDto(held, set.Name()))
