@@ -157,6 +157,169 @@
       ]
     },
     {
+      "name": "an application with an own certificate set",
+      "slug": "an-application-with-an-own-certificate-set",
+      "params": {
+        "application": "qits-public",
+        "authorization": "Bearer contract-own-set-token",
+        "serial": "5c1e0a9f3b7d42e68a0f1c2d3e4b5a69"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getPublicCertificate",
+          "method": "GET",
+          "path": "/certificates/api/public-certificate",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "Cache-Control": "no-store",
+            "ETag": "\"5c1e0a9f3b7d42e68a0f1c2d3e4b5a69\""
+          },
+          "file": "an-application-with-an-own-certificate-set/getPublicCertificate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.notBefore",
+              "$.notAfter"
+            ],
+            "strings": [
+              "$.certificate",
+              "$.chain",
+              "$.key"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getPublicCertificateStatus",
+          "method": "GET",
+          "path": "/certificates/api/public-certificate/status",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "an-application-with-an-own-certificate-set/getPublicCertificateStatus.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.notBefore",
+              "$.notAfter",
+              "$.ownSets[*].notBefore",
+              "$.ownSets[*].notAfter"
+            ],
+            "strings": [
+              "$.ownSets[*].serial"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an own certificate name is refused",
+      "slug": "an-own-certificate-name-is-refused",
+      "params": {
+        "application": "qits-public",
+        "authorization": "Bearer contract-deployments-token"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "registerOwnCertificate",
+          "method": "PUT",
+          "path": "/certificates/api/own-certificates/{application}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "names": [
+              "*.qits.wohlben.eu"
+            ]
+          },
+          "status": 400,
+          "file": "an-own-certificate-name-is-refused/registerOwnCertificate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an own certificate set is deleted",
+      "slug": "an-own-certificate-set-is-deleted",
+      "params": {
+        "application": "qits-public",
+        "authorization": "Bearer contract-deployments-token"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "deleteOwnCertificate",
+          "method": "DELETE",
+          "path": "/certificates/api/own-certificates/{application}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 204,
+          "file": "an-own-certificate-set-is-deleted/deleteOwnCertificate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an own certificate set is registered",
+      "slug": "an-own-certificate-set-is-registered",
+      "params": {
+        "application": "qits-public",
+        "authorization": "Bearer contract-deployments-token"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "registerOwnCertificate",
+          "method": "PUT",
+          "path": "/certificates/api/own-certificates/{application}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "names": [
+              "public.qits.wohlben.eu"
+            ]
+          },
+          "status": 200,
+          "responseHeaders": {
+            "Cache-Control": "no-store"
+          },
+          "file": "an-own-certificate-set-is-registered/registerOwnCertificate.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.notBefore",
+              "$.notAfter"
+            ],
+            "strings": [
+              "$.certificate",
+              "$.chain",
+              "$.key"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "leaf issued",
       "slug": "leaf-issued",
       "params": {
@@ -272,6 +435,38 @@
           },
           "status": 403,
           "file": "not-a-leaf-requester/issueLeaf.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "not an own certificate registrar",
+      "slug": "not-an-own-certificate-registrar",
+      "params": {
+        "application": "qits-public",
+        "authorization": "Bearer contract-system-token"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "registerOwnCertificate",
+          "method": "PUT",
+          "path": "/certificates/api/own-certificates/{application}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "names": [
+              "public.qits.wohlben.eu"
+            ]
+          },
+          "status": 403,
+          "file": "not-an-own-certificate-registrar/registerOwnCertificate.json",
           "frozen": {
             "ids": [],
             "instants": [],

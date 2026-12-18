@@ -40,6 +40,41 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/qits-certificates-goservice/internal/store.CertificatesOwnSet",
+      "table": "certificates_own_set",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "deleteOwnCertificate",
+          "method": "DELETE",
+          "path": "/certificates/api/own-certificates/{application}",
+          "dto": null,
+          "kind": null,
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getPublicCertificateStatus",
+          "method": "GET",
+          "path": "/certificates/api/public-certificate/status",
+          "dto": "PublicCertificateStatusDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "registerOwnCertificate",
+          "method": "PUT",
+          "path": "/certificates/api/own-certificates/{application}",
+          "dto": "PublicCertificateDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/qits-certificates-goservice/internal/store.CertificatesProject",
       "table": "certificates_project",
       "marking": "projection",

@@ -1,0 +1,28 @@
+{
+  "serial": "d62b29e2c36936029d1da2921bb6e5",
+  "names": [
+    "example.test",
+    "*.example.test",
+    "*.qits.example.test"
+  ],
+  "notBefore": "2026-01-01T00:00:00Z",
+  "notAfter": "2026-01-01T00:00:00Z",
+  "staging": false,
+  "mode": "writer",
+  "holders": [],
+  "temporary": false,
+  "ownSets": [
+    {
+      "application": "qits-public",
+      "serial": "5c1e0a9f3b7d42e68a0f1c2d3e4b5a69",
+      "names": [
+        "public.qits.wohlben.eu"
+      ],
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2026-01-01T00:00:00Z",
+      "temporary": true,
+      "staging": false,
+      "holders": []
+    }
+  ]
+}

@@ -80,11 +80,54 @@ components:
           type: string
         name:
           type: string
+    OwnCertificateRequest:
+      type: object
+      properties:
+        names:
+          type: array
+          description: "The application's host names: exact (no wildcard), 1 to\
+            \ 10 valid DNS names, each the platform domain or under it. Normalised\
+            \ to lower case; duplicates are dropped."
+          items:
+            type: string
+    OwnSetStatusDto:
+      type: object
+      properties:
+        application:
+          type: string
+          description: The application the own set belongs to (the set's name)
+        serial:
+          type: string
+          description: "The serial the set serves, null while it holds none"
+        names:
+          type: array
+          description: The names the set is registered for
+          items:
+            type: string
+        notBefore:
+          $ref: "#/components/schemas/Instant"
+        notAfter:
+          $ref: "#/components/schemas/Instant"
+        temporary:
+          type: boolean
+        staging:
+          type: boolean
+        holders:
+          type: array
+          items:
+            $ref: "#/components/schemas/HolderDto"
     PublicCertificateDto:
       type: object
       properties:
         kind:
           type: string
+        set:
+          type: string
+          description: "Which certificate this is: \"wildcard\" for the shared wildcard\
+            \ certificate, or the application's name for its own set (tls: own). An\
+            \ application with an own set is never served the wildcard."
+          examples:
+          - wildcard
         serial:
           type: string
           description: "Canonical serial: lower-case hex of the unsigned big-endian\
@@ -139,6 +182,11 @@ components:
             $ref: "#/components/schemas/HolderDto"
         temporary:
           type: boolean
+        ownSets:
+          type: array
+          description: "Every own certificate set; the fields above are the wildcard's"
+          items:
+            $ref: "#/components/schemas/OwnSetStatusDto"
     WorkloadCertificateDto:
       type: object
       properties:
@@ -269,10 +317,120 @@ paths:
       security:
       - SecurityScheme:
         - qits:system
+  /certificates/api/own-certificates/{application}:
+    put:
+      summary: "Register an application's own certificate set (tls: own) and get\
+        \ its pair; on the TLS port (443) only, for an own certificate registrar"
+      operationId: registerOwnCertificate
+      parameters:
+      - name: application
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OwnCertificateRequest"
+        required: true
+      responses:
+        "200":
+          description: "The set's pair, the same body as getPublicCertificate (set\
+            \ names the application): the temporary platform-CA pair until Let's Encrypt\
+            \ has issued. A new set, or one whose names changed, is (re-)ordered."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicCertificateDto"
+        "400":
+          description: "The application is no application name or is qits-certificates,\
+            \ the list is empty or longer than 10 ({\"error\":<reason>}), or a name\
+            \ is refused ({\"error\":\"name refused: <reason>\",\"name\":…})"
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: "#/components/schemas/ErrorBody"
+                - $ref: "#/components/schemas/NameRefused"
+        "401":
+          description: No bearer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+        "403":
+          description: "Not the qits:system bearer of an application listed in QITS_CERTIFICATES_OWN_REGISTRARS"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+        "404":
+          description: Asked on plain HTTP (8080) rather than the TLS port (443)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+        "503":
+          description: "The set is registered, but holds no pair and no temporary\
+            \ one can be made (no ACTIVE anchor)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+      tags:
+      - Own Certificates Resource
+      security:
+      - SecurityScheme:
+        - qits:system
+    delete:
+      summary: "Drop an application's own certificate set: its stores, its holder\
+        \ rows and its renewal; on the TLS port (443) only, for an own certificate\
+        \ registrar"
+      operationId: deleteOwnCertificate
+      parameters:
+      - name: application
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "204":
+          description: "Dropped, or there was no such set"
+        "400":
+          description: The application is no application name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+        "401":
+          description: No bearer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+        "403":
+          description: "Not the qits:system bearer of an application listed in QITS_CERTIFICATES_OWN_REGISTRARS"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+        "404":
+          description: Asked on plain HTTP (8080) rather than the TLS port (443)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+      tags:
+      - Own Certificates Resource
+      security:
+      - SecurityScheme:
+        - qits:system
   /certificates/api/public-certificate:
     get:
       summary: "The public certificate with its key; on the TLS port (443) only,\
-        \ for an application's qits:system bearer"
+        \ for an application's qits:system bearer: the application's own set when\
+        \ it has one, else the wildcard"
       operationId: getPublicCertificate
       parameters:
       - name: If-None-Match
@@ -321,8 +479,8 @@ paths:
       - SecurityScheme: []
   /certificates/api/public-certificate/status:
     get:
-      summary: "The public certificate's serial, names, validity, mode and holders;\
-        \ never the key"
+      summary: "The wildcard certificate's serial, names, validity, mode and holders,\
+        \ and every own set's; never a key"
       operationId: getPublicCertificateStatus
       responses:
         "200":

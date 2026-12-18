@@ -10,5 +10,6 @@
   "staging": false,
   "mode": "writer",
   "holders": [],
-  "temporary": false
+  "temporary": false,
+  "ownSets": []
 }

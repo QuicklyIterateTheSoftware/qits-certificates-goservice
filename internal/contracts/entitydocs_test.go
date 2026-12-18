@@ -16,6 +16,7 @@ var entityDocs = entitydocs.Options{
 		"certificates_acme_lease":    entitydocs.Technical("distributed ACME order lease"),
 		"certificates_public_serial": entitydocs.Domain("getPublicCertificate", "getPublicCertificateStatus"),
 		"certificates_holder":        entitydocs.Domain("getPublicCertificate", "getPublicCertificateStatus"),
+		"certificates_own_set":       entitydocs.Domain("registerOwnCertificate", "deleteOwnCertificate", "getPublicCertificateStatus"),
 	},
 }
 

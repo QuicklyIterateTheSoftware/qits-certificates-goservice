@@ -13,7 +13,16 @@ const (
 	systemTokenHeader = "Bearer contract-system-token"
 	agentTokenHeader  = "Bearer contract-agent-token"
 	fixtureSerial     = "d62b29e2c36936029d1da2921bb6e5"
+
+	// Own certificate sets (qits-3417): the deployer registers them, the
+	// application holding one fetches it.
+	deployerTokenHeader = "Bearer contract-deployments-token"
+	ownSetTokenHeader   = "Bearer contract-own-set-token"
+	ownSetApplication   = "qits-public"
 )
+
+// ownSetNames is what the deployer registers for qits-public in the golden masters.
+var ownSetNames = []string{"public.qits.wohlben.eu"}
 
 type stateSetup struct {
 	params        map[string]any
@@ -84,6 +93,26 @@ func (s *states) workloadServiceBearer() string {
 		"sub":     "dev-qits-edge",
 		"project": "*",
 	})
+}
+
+// applicationBearer is an application's own qits:system bearer (application:<app>).
+func (s *states) applicationBearer(app string) string {
+	return "Bearer " + s.env.Idp.Mint(s.t, []string{auth.RoleSystem, "clients/dev-" + app}, map[string]any{
+		"sub": "dev-" + app,
+	})
+}
+
+// registerOwnSet registers qits-public's own set and mints its temporary pair.
+func (s *states) registerOwnSet() string {
+	set, _, err := s.env.PublicCerts.RegisterOwnSet(context.Background(), ownSetApplication, ownSetNames)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	made := s.env.Temporary.EnsureSet(context.Background(), set)
+	if made == nil {
+		s.t.Fatal("failed to mint the own set's temporary certificate")
+	}
+	return made.Serial
 }
 
 func (s *states) agentBearer() string {
@@ -231,6 +260,75 @@ func (s *states) handlers() map[string]func() stateSetup {
 					"serial":        fixtureSerial,
 				},
 				defaultBearer: realSys,
+			}
+		},
+		"an own certificate set is registered": func() stateSetup {
+			s.env.StageAnchors(s.t, testkit.ActiveFixtureID)
+			s.env.EmptyPublic(s.t)
+			deployer := s.applicationBearer("qits-deployments")
+			s.setCaller(deployer, map[string]string{deployerTokenHeader: deployer})
+			return stateSetup{
+				params: map[string]any{
+					"authorization": deployerTokenHeader,
+					"application":   ownSetApplication,
+				},
+				defaultBearer: deployer,
+			}
+		},
+		"an own certificate name is refused": func() stateSetup {
+			s.env.StageAnchors(s.t, testkit.ActiveFixtureID)
+			s.env.EmptyPublic(s.t)
+			deployer := s.applicationBearer("qits-deployments")
+			s.setCaller(deployer, map[string]string{deployerTokenHeader: deployer})
+			return stateSetup{
+				params: map[string]any{
+					"authorization": deployerTokenHeader,
+					"application":   ownSetApplication,
+				},
+				defaultBearer: deployer,
+			}
+		},
+		"not an own certificate registrar": func() stateSetup {
+			s.env.StageAnchors(s.t, testkit.ActiveFixtureID)
+			s.env.EmptyPublic(s.t)
+			realSys := s.workloadServiceBearer()
+			s.setCaller(realSys, map[string]string{systemTokenHeader: realSys})
+			return stateSetup{
+				params: map[string]any{
+					"authorization": systemTokenHeader,
+					"application":   ownSetApplication,
+				},
+				defaultBearer: realSys,
+			}
+		},
+		"an application with an own certificate set": func() stateSetup {
+			s.env.StageAnchors(s.t, testkit.ActiveFixtureID)
+			s.env.EmptyPublic(s.t)
+			s.env.ServePublicFixture(s.t) // the wildcard is held, and never served to qits-public
+			serial := s.registerOwnSet()
+			holder := s.applicationBearer(ownSetApplication)
+			s.setCaller(holder, map[string]string{ownSetTokenHeader: holder})
+			return stateSetup{
+				params: map[string]any{
+					"authorization": ownSetTokenHeader,
+					"application":   ownSetApplication,
+					"serial":        serial,
+				},
+				defaultBearer: holder,
+			}
+		},
+		"an own certificate set is deleted": func() stateSetup {
+			s.env.StageAnchors(s.t, testkit.ActiveFixtureID)
+			s.env.EmptyPublic(s.t)
+			s.registerOwnSet()
+			deployer := s.applicationBearer("qits-deployments")
+			s.setCaller(deployer, map[string]string{deployerTokenHeader: deployer})
+			return stateSetup{
+				params: map[string]any{
+					"authorization": deployerTokenHeader,
+					"application":   ownSetApplication,
+				},
+				defaultBearer: deployer,
 			}
 		},
 		"a temporary public certificate is held": func() stateSetup {

@@ -6,5 +6,6 @@
   "staging": null,
   "mode": "writer",
   "holders": [],
-  "temporary": null
+  "temporary": null,
+  "ownSets": []
 }

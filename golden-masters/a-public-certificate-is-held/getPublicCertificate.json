@@ -1,5 +1,6 @@
 {
   "kind": "public",
+  "set": "wildcard",
   "serial": "d62b29e2c36936029d1da2921bb6e5",
   "names": [
     "example.test",

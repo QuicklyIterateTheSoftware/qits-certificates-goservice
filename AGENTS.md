@@ -2,11 +2,12 @@
 
 ## Conventions
 
-- **Never leak private key material** into logs, health checks, error bodies, or any endpoint other than `GET /certificates/api/public-certificate` on the TLS port `:443`.
+- **Never leak private key material** into logs, health checks, error bodies, or any endpoint other than `GET /certificates/api/public-certificate` and `PUT /certificates/api/own-certificates/{application}` on the TLS port `:443`.
+- **Own certificate sets (qits-3417)**: an application with an own set is never served the wildcard key, not even while its own set holds no pair (`503` instead). Only `QITS_CERTIFICATES_OWN_REGISTRARS` (default `qits-deployments`) may register or drop sets. The wildcard and each own set share one code path (`publiccert.CertSet`); only the wildcard feeds the `:443` swap (`OwnPublicCertificate`) and `SeedExport`. Own-set orders stay within `QITS_CERTIFICATES_OWN_ORDERS_PER_WEEK`; the wildcard is never held back by them.
 - **On-disk volume compatibility (`/work/ca`)**:
   - Anchors live under `/work/ca/anchors/<uuidv7>/{cert.pem,key.pem,state.json}` with atomic `0600` temp-file writes, `fsync`, `chmod`, and `rename()`. Unreadable directories are logged at `ERROR` and never deleted.
   - Anchor private keys are never cached in memory; `Anchors.Signer()` reads and verifies `key.pem` from disk on every signing call.
   - `Anchors.Tick()` always reloads from disk before advancing state (read-before-tick invariant).
-  - Public certificates live under `/work/ca/public/{production,staging,temporary}/versions/<ms>-<uuidv7>/` with atomic `current` symlink, and ACME account keys under `/work/ca/public/acme/<mode>/account.key`. Readers accept PKCS#8 (`PRIVATE KEY`), SEC1 (`EC PRIVATE KEY`), and PKCS#1 (`RSA PRIVATE KEY`); API responses and exports always emit PKCS#8.
-- **Database**: `sqlc` on `pgx/v5`, 4-digit `migrations/V0001__init.sql`. Run `sqlc generate && sqlc vet` after any SQL change.
+  - Public certificates live under `/work/ca/public/{production,staging,temporary}/versions/<ms>-<uuidv7>/` (own sets: `/work/ca/public/own/<application>/{production,staging,temporary}/...`, removed whole by `DELETE`) with atomic `current` symlink, and ACME account keys under `/work/ca/public/acme/<mode>/account.key`. Readers accept PKCS#8 (`PRIVATE KEY`), SEC1 (`EC PRIVATE KEY`), and PKCS#1 (`RSA PRIVATE KEY`); API responses and exports always emit PKCS#8.
+- **Database**: `sqlc` on `pgx/v5`, 4-digit migrations (`migrations/V0001__init.sql`, `V0002__own_sets.sql`). Run `sqlc generate && sqlc vet` after any SQL change.
 - **Contracts**: `internal/contracts/` verifies `docs/openapi.yml`, `golden-masters/`, all deployed consumer pacts for `qits-certificates-service`, own `qits-idp-service` + `qits-events-service` pacts, the outbound call guard, and `docs/entities.json` + `docs/database/`.

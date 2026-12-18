@@ -153,8 +153,9 @@ func replayGolden(t *testing.T, baseURL string, s *states, dir, stateName string
 			op.Method, op.Path, stateName, resp.StatusCode, op.Status, string(actualRaw))
 	}
 
-	// Never leak private keys on any non-getPublicCertificate response.
-	if op.OperationID != "getPublicCertificate" && strings.Contains(string(actualRaw), "PRIVATE KEY") {
+	// Never leak private keys on any response but the two that hand a pair over.
+	keyOps := map[string]bool{"getPublicCertificate": true, "registerOwnCertificate": true}
+	if !keyOps[op.OperationID] && strings.Contains(string(actualRaw), "PRIVATE KEY") {
 		t.Fatalf("%s leaked PRIVATE KEY in response body", op.OperationID)
 	}
 
@@ -166,7 +167,7 @@ func replayGolden(t *testing.T, baseURL string, s *states, dir, stateName string
 			continue
 		}
 		// Temporary certificate serial is dynamically generated per mint; ETag format must be quoted hex.
-		if stateName == "a temporary public certificate is held" && strings.EqualFold(k, "ETag") {
+		if dynamicSerialStates[stateName] && strings.EqualFold(k, "ETag") {
 			wantSerial := fmt.Sprint(setup.params["serial"])
 			if gotVal != `"`+wantSerial+`"` {
 				t.Errorf("ETag = %q, want %q", gotVal, `"`+wantSerial+`"`)
@@ -207,6 +208,8 @@ func replayGolden(t *testing.T, baseURL string, s *states, dir, stateName string
 		"leaf-issued/issueLeaf":                                  true,
 		"workload-certificate-issued/issueWorkloadCertificate":   true,
 		"a-temporary-public-certificate-is-held/getPublicCertificate": true,
+		"an-own-certificate-set-is-registered/registerOwnCertificate": true,
+		"an-application-with-an-own-certificate-set/getPublicCertificate": true,
 	}
 	opKey := filepath.ToSlash(strings.TrimSuffix(*op.File, ".json"))
 	if dynamicCertOps[opKey] {
@@ -310,7 +313,27 @@ func verifyDynamicSignedCert(t *testing.T, opKey string, want, got map[string]an
 		if gotKey, _ := got["key"].(string); !strings.HasPrefix(gotKey, "-----BEGIN PRIVATE KEY-----") {
 			t.Errorf("expected PKCS#8 private key PEM")
 		}
+
+	case "an-own-certificate-set-is-registered/registerOwnCertificate",
+		"an-application-with-an-own-certificate-set/getPublicCertificate":
+		// The own set's temporary pair names exactly the registered hosts, no wildcard.
+		if got["temporary"] != true {
+			t.Errorf("temporary = %v, want true", got["temporary"])
+		}
+		if !reflect.DeepEqual(gotCert.DNSNames, ownSetNames) {
+			t.Errorf("own set DNSNames = %v, want %v", gotCert.DNSNames, ownSetNames)
+		}
+		if gotKey, _ := got["key"].(string); !strings.HasPrefix(gotKey, "-----BEGIN PRIVATE KEY-----") {
+			t.Errorf("expected PKCS#8 private key PEM")
+		}
 	}
+}
+
+// dynamicSerialStates mint their certificate per run: the ETag is checked
+// against the serial the state set-up hands over.
+var dynamicSerialStates = map[string]bool{
+	"a temporary public certificate is held":     true,
+	"an application with an own certificate set": true,
 }
 
 func normalizeFrozen(path string, v any, frozen map[string]bool) any {

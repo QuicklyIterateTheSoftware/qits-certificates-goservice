@@ -1,5 +1,6 @@
 {
   "kind": "public",
+  "set": "wildcard",
   "serial": "9511d4330c2fd906e10752af9919d45e",
   "names": [
     "wohlben.eu",
