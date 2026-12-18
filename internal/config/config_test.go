@@ -57,3 +57,32 @@ func TestLoadValidation(t *testing.T) {
 		t.Fatalf("unexpected config: %+v", cfg)
 	}
 }
+
+func TestOwnSetSettings(t *testing.T) {
+	t.Setenv("QITS_CERTIFICATES_ACME_MODE", "off")
+	t.Setenv("QITS_DOMAIN", "wohlben.eu")
+	t.Setenv("QITS_CERTIFICATES_OWN_REGISTRARS", "")
+	t.Setenv("QITS_CERTIFICATES_OWN_ORDERS_PER_WEEK", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.OwnRegistrars) != 1 || cfg.OwnRegistrars[0] != "qits-deployments" || cfg.OwnOrdersPerWeek != 20 {
+		t.Fatalf("defaults: registrars=%v perWeek=%d", cfg.OwnRegistrars, cfg.OwnOrdersPerWeek)
+	}
+
+	t.Setenv("QITS_CERTIFICATES_OWN_REGISTRARS", " qits-deployments , qits-orchestrator ,")
+	t.Setenv("QITS_CERTIFICATES_OWN_ORDERS_PER_WEEK", "5")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.OwnRegistrars) != 2 || cfg.OwnRegistrars[1] != "qits-orchestrator" || cfg.OwnOrdersPerWeek != 5 {
+		t.Fatalf("overrides: registrars=%v perWeek=%d", cfg.OwnRegistrars, cfg.OwnOrdersPerWeek)
+	}
+
+	t.Setenv("QITS_CERTIFICATES_OWN_ORDERS_PER_WEEK", "many")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected an error for a non-numeric QITS_CERTIFICATES_OWN_ORDERS_PER_WEEK")
+	}
+}

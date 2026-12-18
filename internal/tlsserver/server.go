@@ -43,9 +43,10 @@ func AsTLS(next http.Handler) http.Handler {
 }
 
 // TLSOnly marks a request that arrived over TLS, and answers GET
-// /certificates/api/public-certificate (with or without trailing slash) with
-// 404 {"error":"not found"} BEFORE authentication when it did not: the key is
-// served on the TLS port only, never on plain HTTP (8080).
+// /certificates/api/public-certificate (with or without trailing slash) and
+// every /certificates/api/own-certificates/ route with 404
+// {"error":"not found"} BEFORE authentication when it did not: keys are served
+// on the TLS port only, never on plain HTTP (8080).
 func TLSOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS != nil {
@@ -64,7 +65,9 @@ func TLSOnly(next http.Handler) http.Handler {
 
 func isPublicCertificateKeyPath(p string) bool {
 	trimmed := strings.TrimSuffix(p, "/")
-	return trimmed == "/certificates/api/public-certificate"
+	return trimmed == "/certificates/api/public-certificate" ||
+		trimmed == "/certificates/api/own-certificates" ||
+		strings.HasPrefix(p, "/certificates/api/own-certificates/")
 }
 
 type heldServerLeaf struct {

@@ -184,6 +184,7 @@ type Options struct {
 	Domain         string
 	Environment    string
 	LeafRequesters []string
+	OwnRegistrars  []string
 	UseIngressGate bool
 }
 
@@ -218,6 +219,9 @@ func Start(t testing.TB, opts Options) *Env {
 	}
 	if len(opts.LeafRequesters) == 0 {
 		opts.LeafRequesters = []string{opts.Environment + "-qits-egress"}
+	}
+	if len(opts.OwnRegistrars) == 0 {
+		opts.OwnRegistrars = []string{"qits-deployments"}
 	}
 
 	pool := Database(t)
@@ -271,16 +275,18 @@ func Start(t testing.TB, opts Options) *Env {
 
 	validator := &auth.Validator{IdpURL: idp.URL}
 	h := api.Handler{
-		Anchors:     anchors,
-		Leaves:      leaves,
-		Workloads:   workloads,
-		PublicCerts: publicCerts,
-		Temporary:   tempCert,
-		Environment: opts.Environment,
-		Validator:   validator,
-		Probes:      &probes,
-		Log:         log,
-		Audit:       auditLog,
+		Anchors:       anchors,
+		Leaves:        leaves,
+		Workloads:     workloads,
+		PublicCerts:   publicCerts,
+		Temporary:     tempCert,
+		Environment:   opts.Environment,
+		Domain:        opts.Domain,
+		OwnRegistrars: opts.OwnRegistrars,
+		Validator:     validator,
+		Probes:        &probes,
+		Log:           log,
+		Audit:         auditLog,
 	}
 	base := api.New(h)
 	if opts.UseIngressGate {
@@ -366,7 +372,7 @@ func (e *Env) EmptyPublic(t testing.TB) {
 	_ = os.RemoveAll(e.PublicDir)
 	e.PublicCerts.Clear()
 	ctx := context.Background()
-	for _, tbl := range []string{"certificates_holder", "certificates_public_serial", "certificates_project", "certificates_acme_lease"} {
+	for _, tbl := range []string{"certificates_holder", "certificates_public_serial", "certificates_project", "certificates_acme_lease", "certificates_own_set"} {
 		if _, err := e.Pool.Exec(ctx, "truncate table "+tbl); err != nil {
 			t.Fatal(err)
 		}

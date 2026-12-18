@@ -258,3 +258,57 @@ func isValidDNSName(name string) bool {
 	}
 	return !allDigitsRE.MatchString(labels[len(labels)-1])
 }
+
+// MaxOwnNames is the most names an own certificate set may register (qits-3417).
+const MaxOwnNames = 10
+
+// OwnNameError refuses an own set's name list. Name is the refused name, or ""
+// when the list as a whole is refused (empty, or too long).
+type OwnNameError struct {
+	Name   string
+	Reason string
+}
+
+func (e *OwnNameError) Error() string {
+	if e.Name == "" {
+		return e.Reason
+	}
+	return fmt.Sprintf("name refused: %s is %s", e.Name, e.Reason)
+}
+
+// ValidateOwnNames normalises an own set's names (lower case, no trailing dot,
+// duplicates dropped, order kept) and refuses the list unless every name is an
+// exact (no wildcard), valid DNS name equal to domain or under it, and there are
+// 1..MaxOwnNames of them.
+func ValidateOwnNames(domain string, raw []string) ([]string, error) {
+	d, err := ValidateDomain(domain)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range raw {
+		n := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(r), "."))
+		switch {
+		case n == "":
+			return nil, &OwnNameError{Name: r, Reason: "blank"}
+		case strings.Contains(n, "*"):
+			return nil, &OwnNameError{Name: r, Reason: "a wildcard; an own set names exact hosts"}
+		case !isValidDNSName(n):
+			return nil, &OwnNameError{Name: r, Reason: "not a valid DNS name"}
+		case n != d && !strings.HasSuffix(n, "."+d):
+			return nil, &OwnNameError{Name: r, Reason: "not " + d + " or a name under it"}
+		}
+		if !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	if len(out) == 0 {
+		return nil, &OwnNameError{Reason: "an own certificate set needs at least one name"}
+	}
+	if len(out) > MaxOwnNames {
+		return nil, &OwnNameError{Reason: fmt.Sprintf("an own certificate set names at most %d hosts, not %d", MaxOwnNames, len(out))}
+	}
+	return out, nil
+}

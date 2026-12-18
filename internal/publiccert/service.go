@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -33,23 +32,24 @@ type HolderRecord struct {
 	SeenAt time.Time
 }
 
-// PublicCertificates owns the trusted and temporary on-disk certificate stores,
-// holder tracking, serial announcement, 443 in-memory reload, and seed export.
+// PublicCertificates owns the certificate sets (the wildcard and every own set,
+// qits-3417) with their trusted and temporary on-disk stores, holder tracking,
+// serial announcement, and, for the wildcard only, the 443 in-memory reload and
+// the seed export.
 type PublicCertificates struct {
-	publicDir      string
-	mode           acme.Mode
-	trustedStore   *acme.PemCertificateStore
-	temporaryStore *acme.PemCertificateStore
-	pool           *db.Pool
-	announcer      *IssuedAnnouncer
-	expiring       *ExpiringHolders
-	own443         *OwnPublicCertificate
-	seedExport     *SeedExport
-	now            func() time.Time
-	log            *slog.Logger
+	publicDir  string
+	mode       acme.Mode
+	pool       *db.Pool
+	announcer  *IssuedAnnouncer
+	expiring   *ExpiringHolders
+	own443     *OwnPublicCertificate
+	seedExport *SeedExport
+	now        func() time.Time
+	log        *slog.Logger
 
-	trusted   atomic.Pointer[acme.LoadedPair]
-	temporary atomic.Pointer[acme.LoadedPair]
+	wildcard *CertSet
+	ownMu    sync.RWMutex
+	own      map[string]*CertSet
 }
 
 // NewPublicCertificates initializes the trusted and temporary certificate stores.
@@ -70,57 +70,57 @@ func NewPublicCertificates(
 	if log == nil {
 		log = slog.Default()
 	}
-	trustedSubdir := "production"
-	if mode == acme.ModeStaging {
-		trustedSubdir = "staging"
-	}
 	return &PublicCertificates{
-		publicDir:      publicDir,
-		mode:           mode,
-		trustedStore:   acme.NewPemCertificateStore(filepath.Join(publicDir, trustedSubdir)),
-		temporaryStore: acme.NewPemCertificateStore(filepath.Join(publicDir, "temporary")),
-		pool:           pool,
-		announcer:      announcer,
-		expiring:       expiring,
-		own443:         own443,
-		seedExport:     seedExport,
-		now:            now,
-		log:            log,
+		publicDir:  publicDir,
+		mode:       mode,
+		pool:       pool,
+		announcer:  announcer,
+		expiring:   expiring,
+		own443:     own443,
+		seedExport: seedExport,
+		now:        now,
+		log:        log,
+		// The wildcard keeps the directories it always had.
+		wildcard: newCertSet(WildcardSet, publicDir, mode),
+		own:      map[string]*CertSet{},
 	}
 }
 
-// TrustedStore returns the PemCertificateStore for Let's Encrypt certificates.
-func (p *PublicCertificates) TrustedStore() *acme.PemCertificateStore { return p.trustedStore }
+// TrustedStore returns the wildcard's PemCertificateStore for Let's Encrypt certificates.
+func (p *PublicCertificates) TrustedStore() *acme.PemCertificateStore { return p.wildcard.trustedStore }
 
-// TemporaryStore returns the PemCertificateStore for temporary platform-CA certificates.
-func (p *PublicCertificates) TemporaryStore() *acme.PemCertificateStore { return p.temporaryStore }
-
-// Trusted returns the held Let's Encrypt certificate, or nil if none.
-func (p *PublicCertificates) Trusted() *acme.LoadedPair { return p.trusted.Load() }
-
-// Temporary returns the held temporary platform-CA certificate, or nil if none.
-func (p *PublicCertificates) Temporary() *acme.LoadedPair { return p.temporary.Load() }
-
-// Current returns the currently served public certificate: trusted always wins over temporary.
-func (p *PublicCertificates) Current() *acme.LoadedPair {
-	if t := p.trusted.Load(); t != nil {
-		return t
-	}
-	return p.temporary.Load()
+// TemporaryStore returns the wildcard's PemCertificateStore for temporary platform-CA certificates.
+func (p *PublicCertificates) TemporaryStore() *acme.PemCertificateStore {
+	return p.wildcard.temporaryStore
 }
+
+// Trusted returns the wildcard's held Let's Encrypt certificate, or nil if none.
+func (p *PublicCertificates) Trusted() *acme.LoadedPair { return p.wildcard.Trusted() }
+
+// Temporary returns the wildcard's held temporary platform-CA certificate, or nil if none.
+func (p *PublicCertificates) Temporary() *acme.LoadedPair { return p.wildcard.Temporary() }
+
+// Current returns the wildcard certificate served: trusted always wins over temporary.
+func (p *PublicCertificates) Current() *acme.LoadedPair { return p.wildcard.Current() }
 
 // Clear resets in-memory state (tests only).
 func (p *PublicCertificates) Clear() {
-	p.trusted.Store(nil)
-	p.temporary.Store(nil)
+	p.wildcard.clear()
+	p.ownMu.Lock()
+	for _, s := range p.own {
+		s.dropped.Store(true)
+	}
+	p.own = map[string]*CertSet{}
+	p.ownMu.Unlock()
 }
 
-// Reload loads both the trusted and temporary stores from disk.
+// Reload loads the wildcard's trusted and temporary stores from disk.
 func (p *PublicCertificates) Reload(ctx context.Context, source string) error {
-	hadTemp := p.temporary.Load()
-	hadTrusted := p.trusted.Load()
+	w := p.wildcard
+	hadTemp := w.temporary.Load()
+	hadTrusted := w.trusted.Load()
 
-	pair, err := p.trustedStore.Load()
+	pair, err := w.trustedStore.Load()
 	if err != nil {
 		return fmt.Errorf("reload trusted public certificate: %w", err)
 	}
@@ -128,7 +128,7 @@ func (p *PublicCertificates) Reload(ctx context.Context, source string) error {
 		p.log.Error("refusing temporary platform-CA certificate found in trusted store", "serial", pair.Serial)
 		pair = nil
 	}
-	p.trusted.Store(pair)
+	w.trusted.Store(pair)
 
 	if pair != nil {
 		if hadTrusted == nil && hadTemp != nil {
@@ -137,7 +137,7 @@ func (p *PublicCertificates) Reload(ctx context.Context, source string) error {
 				hadTemp.Serial, pair.Serial, hadTemp.Serial))
 		}
 		if p.announcer != nil {
-			if err := p.announcer.RecordAndAnnounce(ctx, pair, source); err != nil {
+			if err := p.announcer.RecordAndAnnounce(ctx, WildcardSet, pair, source); err != nil {
 				p.log.Error("failed to record/announce public certificate", "serial", pair.Serial, "err", err)
 			}
 		}
@@ -148,18 +148,18 @@ func (p *PublicCertificates) Reload(ctx context.Context, source string) error {
 			p.own443.Offer(pair)
 		}
 		if hadTrusted == nil && hadTemp != nil && p.expiring != nil {
-			if err := p.expiring.Pass(ctx, pair); err != nil {
+			if err := p.expiring.PassSet(ctx, WildcardSet, pair); err != nil {
 				p.log.Error("failed to notify holders on temporary->trusted swap", "err", err)
 			}
 		}
 	}
 
 	// Also load temporary store if present on disk.
-	tempPair, err := p.temporaryStore.Load()
+	tempPair, err := w.temporaryStore.Load()
 	if err != nil {
 		p.log.Warn("failed to load temporary certificate from disk", "err", err)
 	} else {
-		p.temporary.Store(tempPair)
+		w.temporary.Store(tempPair)
 		if pair == nil && tempPair != nil {
 			if p.seedExport != nil {
 				p.seedExport.Export(tempPair)
@@ -172,21 +172,22 @@ func (p *PublicCertificates) Reload(ctx context.Context, source string) error {
 	return nil
 }
 
-// ReloadTemporary reloads <publicDir>/temporary, records/announces its serial,
-// exports via SeedExport, and offers to OwnPublicCertificate.
+// ReloadTemporary reloads <publicDir>/temporary (the wildcard's), records/announces
+// its serial, exports via SeedExport, and offers to OwnPublicCertificate.
 func (p *PublicCertificates) ReloadTemporary(ctx context.Context, source string) (*acme.LoadedPair, error) {
-	tempPair, err := p.temporaryStore.Load()
+	w := p.wildcard
+	tempPair, err := w.temporaryStore.Load()
 	if err != nil {
 		return nil, fmt.Errorf("reload temporary certificate: %w", err)
 	}
-	p.temporary.Store(tempPair)
+	w.temporary.Store(tempPair)
 	if tempPair != nil {
 		if p.announcer != nil {
-			if err := p.announcer.RecordAndAnnounce(ctx, tempPair, source); err != nil {
+			if err := p.announcer.RecordAndAnnounce(ctx, WildcardSet, tempPair, source); err != nil {
 				p.log.Error("failed to record/announce temporary certificate", "serial", tempPair.Serial, "err", err)
 			}
 		}
-		if p.trusted.Load() == nil {
+		if w.trusted.Load() == nil {
 			if p.seedExport != nil {
 				p.seedExport.Export(tempPair)
 			}
@@ -206,7 +207,7 @@ func (p *PublicCertificates) LogOwnStoreReport() {
 	}
 	acctPath := filepath.Join(p.publicDir, "acme", string(p.mode), "account.key")
 	certDesc := "holds no Let's Encrypt certificate"
-	if t := p.trusted.Load(); t != nil {
+	if t := p.wildcard.trusted.Load(); t != nil {
 		certDesc = fmt.Sprintf("serves certificate %s until %s", t.Serial, t.NotAfter.Format(time.RFC3339))
 	}
 	raw, err := os.ReadFile(acctPath)
@@ -360,41 +361,69 @@ func (t *TemporaryCertificate) SetEntropy(r io.Reader) {
 	}
 }
 
-// EnsureSafely ensures a temporary platform-CA certificate exists whenever
-// enabled and no trusted Let's Encrypt certificate is held. Returns nil if
-// disabled, a trusted cert exists, or no ACTIVE anchor/domain is available.
+// EnsureSafely ensures a temporary platform-CA certificate exists for the
+// wildcard whenever enabled and no trusted Let's Encrypt certificate is held.
+// Returns nil if disabled, a trusted cert exists, or no ACTIVE anchor/domain is
+// available.
 func (t *TemporaryCertificate) EnsureSafely(ctx context.Context) *acme.LoadedPair {
+	return t.EnsureSet(ctx, t.certs.wildcard)
+}
+
+// EnsureOwnSets ensures every own set that holds no Let's Encrypt pair holds a
+// temporary one.
+func (t *TemporaryCertificate) EnsureOwnSets(ctx context.Context) {
+	for _, set := range t.certs.OwnSets() {
+		t.EnsureSet(ctx, set)
+	}
+}
+
+// EnsureSet ensures set holds a temporary platform-CA certificate for its names
+// while it holds no Let's Encrypt one: the wildcard for the project-derived
+// names, an own set for exactly its registered names.
+func (t *TemporaryCertificate) EnsureSet(ctx context.Context, set *CertSet) *acme.LoadedPair {
+	if set == nil {
+		return nil
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	if !t.enabled {
+	if !t.enabled || set.Dropped() {
 		return nil
 	}
-	if t.certs.Trusted() != nil {
+	if set.Trusted() != nil {
 		return nil
 	}
-	desired, err := t.desiredNames(ctx)
-	if err != nil || len(desired) == 0 {
+	var desired []string
+	if set.IsWildcard() {
+		var err error
+		desired, err = t.desiredNames(ctx)
 		if err != nil {
 			t.log.Warn("temporary certificate: cannot compute desired names", "err", err)
+			return nil
 		}
+	} else {
+		desired = set.Names()
+	}
+	if len(desired) == 0 {
 		return nil
 	}
 
 	now := t.now().UTC()
-	existing := t.certs.Temporary()
+	existing := set.Temporary()
 	if existing != nil {
 		covered, _ := acme.CoversDesired(existing.Names, desired)
+		// An own set holds exactly its names, never a name it dropped.
+		exact := set.IsWildcard() || sameNames(existing.Names, desired)
 		life := existing.NotAfter.Sub(existing.NotBefore)
 		renewAt := existing.NotBefore.Add((life * 2) / 3)
-		if covered && now.Before(renewAt) && now.Before(existing.NotAfter) {
+		if covered && exact && now.Before(renewAt) && now.Before(existing.NotAfter) {
 			return existing
 		}
 	}
 
 	key, err := ecdsa.GenerateKey(elliptic.P256(), t.rng)
 	if err != nil {
-		t.log.Error("temporary certificate: key generation failed", "err", err)
+		t.log.Error("temporary certificate: key generation failed", "set", set.name, "err", err)
 		return existing
 	}
 	leaf, err := t.leaves.IssueTemporaryPublic(desired, &key.PublicKey, t.validity)
@@ -404,17 +433,24 @@ func (t *TemporaryCertificate) EnsureSafely(ctx context.Context) *acme.LoadedPai
 		if errors.As(err, &ref) && ref.Kind == ca.RefusalNoAnchor {
 			return nil
 		}
-		t.log.Warn("temporary certificate: signing failed", "err", err)
+		t.log.Warn("temporary certificate: signing failed", "set", set.name, "err", err)
 		return existing
 	}
-	if _, err := t.certs.TemporaryStore().Install(key, leaf.Chain, now); err != nil {
-		t.log.Error("temporary certificate: install failed", "err", err)
+	if _, err := set.TemporaryStore().Install(key, leaf.Chain, now); err != nil {
+		t.log.Error("temporary certificate: install failed", "set", set.name, "err", err)
 		return existing
 	}
-	loaded, err := t.certs.ReloadTemporary(ctx, SourceOrdered)
+	loaded, err := t.certs.reloadSetTemporary(ctx, set, SourceOrdered)
 	if err != nil {
-		t.log.Error("temporary certificate: reload failed", "err", err)
+		t.log.Error("temporary certificate: reload failed", "set", set.name, "err", err)
 		return existing
+	}
+	if set.Dropped() {
+		// Deleted while minting: leave nothing behind (unless registered anew).
+		if t.certs.OwnSet(set.name) == nil {
+			_ = os.RemoveAll(set.dir)
+		}
+		return nil
 	}
 	return loaded
 }
@@ -433,14 +469,15 @@ const (
 // Manager orchestrates desired SAN computation, ACME reconciliation, Postgres
 // lease acquisition, debounced project-added triggers, and scheduled passes.
 type Manager struct {
-	mode            acme.Mode
-	domain          string
-	environments    []string
-	additionalNames []string
-	renewBefore     time.Duration
-	leaseTTL        time.Duration
-	debounce        time.Duration
-	ownerID         string
+	mode             acme.Mode
+	domain           string
+	environments     []string
+	additionalNames  []string
+	renewBefore      time.Duration
+	leaseTTL         time.Duration
+	debounce         time.Duration
+	ownOrdersPerWeek int
+	ownerID          string
 
 	pool      *db.Pool
 	projects  *ProjectStore
@@ -466,6 +503,10 @@ type ManagerConfig struct {
 	RenewBefore     time.Duration
 	LeaseTTL        time.Duration
 	Debounce        time.Duration
+	// OwnOrdersPerWeek caps the Let's Encrypt orders placed for own sets in
+	// any rolling 7 days (QITS_CERTIFICATES_OWN_ORDERS_PER_WEEK). The wildcard
+	// is never held back by it.
+	OwnOrdersPerWeek int
 }
 
 // NewManager creates a PublicCertificateManager.
@@ -494,20 +535,21 @@ func NewManager(
 		log = slog.Default()
 	}
 	return &Manager{
-		mode:            cfg.Mode,
-		domain:          cfg.Domain,
-		environments:    cfg.Environments,
-		additionalNames: cfg.AdditionalNames,
-		renewBefore:     cfg.RenewBefore,
-		leaseTTL:        cfg.LeaseTTL,
-		debounce:        cfg.Debounce,
-		ownerID:         ids.New().String(),
-		pool:            pool,
-		projects:        projects,
-		certs:           certs,
-		orders:          orders,
-		now:             now,
-		log:             log,
+		mode:             cfg.Mode,
+		domain:           cfg.Domain,
+		environments:     cfg.Environments,
+		additionalNames:  cfg.AdditionalNames,
+		renewBefore:      cfg.RenewBefore,
+		leaseTTL:         cfg.LeaseTTL,
+		debounce:         cfg.Debounce,
+		ownOrdersPerWeek: max(cfg.OwnOrdersPerWeek, 0),
+		ownerID:          ids.New().String(),
+		pool:             pool,
+		projects:         projects,
+		certs:            certs,
+		orders:           orders,
+		now:              now,
+		log:              log,
 	}
 }
 
@@ -569,14 +611,32 @@ func (m *Manager) DueReason(trusted *acme.LoadedPair, desired []string) string {
 	return ""
 }
 
-// Reconcile evaluates whether a new Let's Encrypt order is due, acquires the
-// Postgres lease, places the order, and reloads the store.
+// Reconcile reconciles the wildcard first and then each own set: whether a new
+// Let's Encrypt order is due, the Postgres lease, the order, and the reload of
+// the set's store. The outcome is the more pressing of the two.
 func (m *Manager) Reconcile(ctx context.Context) ReconcileOutcome {
 	if !m.reconcileMu.TryLock() {
 		return OutcomeBusy
 	}
 	defer m.reconcileMu.Unlock()
 
+	wildcard := m.reconcileWildcard(ctx)
+	own := m.reconcileOwnSets(ctx)
+	return moreUrgent(wildcard, own)
+}
+
+var outcomeRank = map[ReconcileOutcome]int{
+	OutcomeOff: 0, OutcomeCurrent: 1, OutcomeOrdered: 2, OutcomeFailed: 3, OutcomeBusy: 4,
+}
+
+func moreUrgent(a, b ReconcileOutcome) ReconcileOutcome {
+	if outcomeRank[b] > outcomeRank[a] {
+		return b
+	}
+	return a
+}
+
+func (m *Manager) reconcileWildcard(ctx context.Context) ReconcileOutcome {
 	// Keep temporary cert up to date with newly added project names while no trusted cert exists.
 	if m.temporary != nil && m.certs.Trusted() == nil && m.certs.Temporary() != nil {
 		m.temporary.EnsureSafely(ctx)
@@ -622,7 +682,7 @@ func (m *Manager) Reconcile(ctx context.Context) ReconcileOutcome {
 		m.log.Error("public certificate reconcile: no ACME orders client configured")
 		return OutcomeFailed
 	}
-	if _, err := m.orders.Order(ctx, desired); err != nil {
+	if _, err := m.orders.Order(ctx, desired, m.certs.TrustedStore()); err != nil {
 		m.log.Error("public certificate ACME order failed", "mode", m.mode, "reason", reason, "err", err)
 		return OutcomeFailed
 	}
@@ -631,6 +691,123 @@ func (m *Manager) Reconcile(ctx context.Context) ReconcileOutcome {
 		return OutcomeFailed
 	}
 	return OutcomeOrdered
+}
+
+// OwnDueReason returns the reason a new order is due for an own set, or "":
+// as DueReason against the set's registered names, and also when the held
+// certificate names a host the set no longer registers.
+func (m *Manager) OwnDueReason(set *CertSet) string {
+	names := set.Names()
+	if reason := m.DueReason(set.Trusted(), names); reason != "" {
+		return reason
+	}
+	if m.mode == acme.ModeOff {
+		return ""
+	}
+	if held := set.Trusted(); held != nil {
+		if ok, extra := acme.CoversDesired(names, held.Names); !ok {
+			return fmt.Sprintf("names changed: no longer %s", strings.Join(extra, ", "))
+		}
+	}
+	return ""
+}
+
+// ownOrdersThisWeek counts the Let's Encrypt orders placed for own sets in the
+// last 7 days (temporary platform-CA certificates are not orders).
+func (m *Manager) ownOrdersThisWeek(ctx context.Context) (int64, error) {
+	if m.pool == nil {
+		return 0, nil
+	}
+	since := m.now().UTC().Add(-7 * 24 * time.Hour)
+	return store.New(m.pool).CountOwnSetOrdersSince(ctx, pgtype.Timestamptz{Time: since, Valid: true})
+}
+
+// reconcileOwnSets keeps each own set's temporary pair while it holds no Let's
+// Encrypt one, and orders for every set that is due under the same lease the
+// wildcard takes, within the weekly own-set budget.
+func (m *Manager) reconcileOwnSets(ctx context.Context) ReconcileOutcome {
+	sets := m.certs.OwnSets()
+	if m.temporary != nil {
+		for _, set := range sets {
+			if set.Trusted() == nil {
+				m.temporary.EnsureSet(ctx, set)
+			}
+		}
+	}
+	if m.mode == acme.ModeOff {
+		return OutcomeOff
+	}
+	var due []*CertSet
+	for _, set := range sets {
+		if m.OwnDueReason(set) != "" {
+			due = append(due, set)
+		}
+	}
+	if len(due) == 0 {
+		return OutcomeCurrent
+	}
+
+	acquired, err := m.acquireLease(ctx)
+	if err != nil {
+		m.log.Error("own certificate reconcile: acquire lease failed", "err", err)
+		return OutcomeFailed
+	}
+	if !acquired {
+		m.log.Info("own certificate reconcile: another task holds the ACME lease")
+		return OutcomeBusy
+	}
+	defer m.releaseLease()
+
+	outcome := OutcomeCurrent
+	for _, set := range due {
+		if set.Dropped() {
+			continue
+		}
+		if err := m.certs.ReloadSet(ctx, set, SourceImported); err != nil {
+			m.log.Warn("own certificate reconcile: reload under lease failed", "set", set.Name(), "err", err)
+		}
+		reason := m.OwnDueReason(set)
+		if reason == "" {
+			continue
+		}
+		placed, err := m.ownOrdersThisWeek(ctx)
+		if err != nil {
+			m.log.Error("own certificate reconcile: cannot count this week's own-set orders", "set", set.Name(), "err", err)
+			outcome = moreUrgent(outcome, OutcomeFailed)
+			continue
+		}
+		if placed >= int64(m.ownOrdersPerWeek) {
+			m.log.Warn(fmt.Sprintf(
+				"own certificate set %s is not ordered: %d own-set orders were placed in the last 7 days, the budget is %d (QITS_CERTIFICATES_OWN_ORDERS_PER_WEEK); it keeps its temporary certificate",
+				set.Name(), placed, m.ownOrdersPerWeek), "set", set.Name(), "reason", reason)
+			continue
+		}
+		if m.orders == nil {
+			m.log.Error("own certificate reconcile: no ACME orders client configured", "set", set.Name())
+			outcome = moreUrgent(outcome, OutcomeFailed)
+			continue
+		}
+		names := set.Names()
+		m.log.Info("ordering own certificate via ACME", "set", set.Name(), "mode", m.mode, "reason", reason, "names", strings.Join(names, ","))
+		if _, err := m.orders.Order(ctx, names, set.TrustedStore()); err != nil {
+			m.log.Error("own certificate ACME order failed", "set", set.Name(), "mode", m.mode, "reason", reason, "err", err)
+			outcome = moreUrgent(outcome, OutcomeFailed)
+			continue
+		}
+		if set.Dropped() {
+			if m.certs.OwnSet(set.Name()) == nil {
+				_ = os.RemoveAll(set.Dir())
+			}
+			continue
+		}
+		if err := m.certs.ReloadSet(ctx, set, SourceOrdered); err != nil {
+			m.log.Error("own certificate reload after ACME order failed", "set", set.Name(), "err", err)
+			outcome = moreUrgent(outcome, OutcomeFailed)
+			continue
+		}
+		outcome = moreUrgent(outcome, OutcomeOrdered)
+	}
+	return outcome
 }
 
 // RequestReconcile coalesces reconcile requests using the configured debounce window.

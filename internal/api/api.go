@@ -7,12 +7,14 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"qits.wohlben.eu/qits-certificates-goservice/docs"
+	"qits.wohlben.eu/qits-certificates-goservice/internal/acme"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/ca"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/publiccert"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/serials"
@@ -36,10 +38,18 @@ type Handler struct {
 	PublicCerts *publiccert.PublicCertificates
 	Temporary   *publiccert.TemporaryCertificate
 	Environment string
-	Validator   *auth.Validator
-	Probes      *health.Registry
-	Log         *slog.Logger
-	Audit       *slog.Logger
+	// Domain is QITS_DOMAIN: every own set's name is it or under it.
+	Domain string
+	// OwnRegistrars are the applications that may register and drop own
+	// certificate sets (QITS_CERTIFICATES_OWN_REGISTRARS).
+	OwnRegistrars []string
+	// OnOwnSetChanged is called when a PUT creates a set or changes its names,
+	// to request a (debounced) reconcile that orders for it.
+	OnOwnSetChanged func()
+	Validator       *auth.Validator
+	Probes          *health.Registry
+	Log             *slog.Logger
+	Audit           *slog.Logger
 }
 
 // New builds the complete HTTP handler wrapped with httpx.Middleware.
@@ -77,6 +87,8 @@ func (h Handler) RegisterDocumented(mux Mux) {
 	mux.Handle("POST /certificates/api/workload-certificates", http.HandlerFunc(h.issueWorkloadCertificate))
 	mux.Handle("GET /certificates/api/public-certificate", http.HandlerFunc(h.getPublicCertificate))
 	mux.Handle("GET /certificates/api/public-certificate/status", http.HandlerFunc(h.getPublicCertificateStatus))
+	mux.Handle("PUT /certificates/api/own-certificates/{application}", http.HandlerFunc(h.registerOwnCertificate))
+	mux.Handle("DELETE /certificates/api/own-certificates/{application}", http.HandlerFunc(h.deleteOwnCertificate))
 }
 
 func (h Handler) requireRoles(next http.Handler, roles ...string) http.Handler {
@@ -384,30 +396,35 @@ func (h Handler) getPublicCertificate(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 
 	if !claims.HasRole(auth.RoleSystem) {
-		h.auditPublic("REFUSED", "-", "-", "the certificate with its key needs qits:system")
+		h.auditPublic("REFUSED", "-", "-", "-", "the certificate with its key needs qits:system")
 		writeJSON(w, http.StatusForbidden, ErrorBody{Error: "the certificate with its key needs qits:system"})
 		return
 	}
 	tc := extractTokenClaims(claims)
 	principal, refusal := ca.WorkloadIssuanceRefusal(tc, h.Environment)
 	if refusal != "" {
-		h.auditPublic("REFUSED", principal.String(), "-", refusal)
+		h.auditPublic("REFUSED", principal.String(), "-", "-", refusal)
 		writeJSON(w, http.StatusForbidden, ErrorBody{Error: refusal})
 		return
 	}
 	if principal.Kind != "application" {
 		reason := "only an application may hold the public certificate's key"
-		h.auditPublic("REFUSED", principal.String(), "-", reason)
+		h.auditPublic("REFUSED", principal.String(), "-", "-", reason)
 		writeJSON(w, http.StatusForbidden, ErrorBody{Error: reason})
 		return
 	}
 
-	held := h.PublicCerts.Current()
+	// An application with an own set is served that set's pair, never the wildcard.
+	set := h.PublicCerts.Wildcard()
+	if own := h.PublicCerts.OwnSet(principal.Name); own != nil {
+		set = own
+	}
+	held := set.Current()
 	if held == nil && h.Temporary != nil {
-		held = h.Temporary.EnsureSafely(r.Context())
+		held = h.Temporary.EnsureSet(r.Context(), set)
 	}
 	if held == nil {
-		h.auditPublic("REFUSED", principal.String(), "-", "no certificate yet")
+		h.auditPublic("REFUSED", principal.String(), set.Name(), "-", "no certificate yet")
 		writeJSON(w, http.StatusServiceUnavailable, ErrorBody{Error: "no certificate yet"})
 		return
 	}
@@ -434,7 +451,7 @@ func (h Handler) getPublicCertificate(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		h.auditPublic("NOT_MODIFIED", principalStr, held.Serial, "")
+		h.auditPublic("NOT_MODIFIED", principalStr, set.Name(), held.Serial, "")
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
@@ -448,8 +465,8 @@ func (h Handler) getPublicCertificate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	h.auditPublic("SERVED", principalStr, held.Serial, "")
-	writeJSON(w, http.StatusOK, toPublicCertificateDto(held))
+	h.auditPublic("SERVED", principalStr, set.Name(), held.Serial, "")
+	writeJSON(w, http.StatusOK, toPublicCertificateDto(held, set.Name()))
 }
 
 func parseIfNoneMatchSerials(header, currentSerial string, exists func(string) bool) (matchedCurrent bool, named []string) {
@@ -477,9 +494,9 @@ func parseIfNoneMatchSerials(header, currentSerial string, exists func(string) b
 	return matchedCurrent, named
 }
 
-func (h Handler) auditPublic(decision, principal, serial, reason string) {
-	msg := fmt.Sprintf("certificates decision=%s kind=public principal=%s serial=%s",
-		decision, ca.Printable(principal), serial)
+func (h Handler) auditPublic(decision, principal, set, serial, reason string) {
+	msg := fmt.Sprintf("certificates decision=%s kind=public principal=%s set=%s serial=%s",
+		decision, ca.Printable(principal), ca.Printable(set), serial)
 	if reason != "" {
 		msg += " reason=" + reason
 	}
@@ -501,13 +518,165 @@ func (h Handler) getPublicCertificateStatus(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	holders, err := h.PublicCerts.ListHolders(r.Context())
+	// The top-level fields are the wildcard's, as they were before own sets.
+	holders, err := h.PublicCerts.ListHoldersOfSet(r.Context(), publiccert.WildcardSet)
 	if err != nil {
 		h.Log.Error("list certificate holders failed", "err", err)
 		writeJSON(w, http.StatusInternalServerError, ErrorBody{Error: "failed to read holders"})
 		return
 	}
-	writeJSON(w, http.StatusOK, toPublicCertificateStatusDto(h.PublicCerts.Current(), holders))
+	ownSets := []OwnSetStatusDto{}
+	for _, set := range h.PublicCerts.OwnSets() {
+		setHolders, err := h.PublicCerts.ListHoldersOfSet(r.Context(), set.Name())
+		if err != nil {
+			h.Log.Error("list certificate holders failed", "set", set.Name(), "err", err)
+			writeJSON(w, http.StatusInternalServerError, ErrorBody{Error: "failed to read holders"})
+			return
+		}
+		ownSets = append(ownSets, toOwnSetStatusDto(set, setHolders))
+	}
+	writeJSON(w, http.StatusOK, toPublicCertificateStatusDto(h.PublicCerts.Current(), holders, ownSets))
+}
+
+// --- PUT/DELETE /certificates/api/own-certificates/{application} -----------------------------
+
+// ownRegistrar authenticates a request to the own-certificates routes: TLS only,
+// qits:system, and an application principal listed in OwnRegistrars. It has
+// answered the request when it returns false.
+func (h Handler) ownRegistrar(w http.ResponseWriter, r *http.Request, set string) (string, bool) {
+	// Defense in depth: TLSOnly already enforces 404 before auth on plain 8080.
+	if !tlsserver.IsTLS(r.Context()) {
+		writeJSON(w, http.StatusNotFound, ErrorBody{Error: "not found"})
+		return "", false
+	}
+	claims, status, err := h.authenticateRequest(r)
+	if err != nil {
+		if status == http.StatusServiceUnavailable {
+			w.Header().Set("Retry-After", "5")
+			writeJSON(w, http.StatusServiceUnavailable, ErrorBody{Error: "identity provider unavailable"})
+			return "", false
+		}
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeJSON(w, http.StatusUnauthorized, ErrorBody{Error: "a bearer token is required"})
+		return "", false
+	}
+	w.Header().Set("Cache-Control", "no-store")
+
+	refuse := func(principal, reason string) (string, bool) {
+		h.auditOwn("REFUSED", principal, set, "-", reason)
+		writeJSON(w, http.StatusForbidden, ErrorBody{Error: reason})
+		return "", false
+	}
+	if !claims.HasRole(auth.RoleSystem) {
+		return refuse("-", "an own certificate set is registered with qits:system")
+	}
+	principal, refusal := ca.WorkloadIssuanceRefusal(extractTokenClaims(claims), h.Environment)
+	if refusal != "" {
+		return refuse(principal.String(), refusal)
+	}
+	if principal.Kind != "application" || !slices.Contains(h.OwnRegistrars, principal.Name) {
+		return refuse(principal.String(), "not an own certificate registrar")
+	}
+	return principal.String(), true
+}
+
+// ownSetNameRefusal says why application cannot name an own set, or "".
+func ownSetNameRefusal(application string) string {
+	switch {
+	case application == publiccert.WildcardSet || !acme.IsValidSlug(application):
+		return "not an application name"
+	case application == "qits-certificates":
+		return "qits-certificates stays on the wildcard certificate"
+	}
+	return ""
+}
+
+func (h Handler) registerOwnCertificate(w http.ResponseWriter, r *http.Request) {
+	application := r.PathValue("application")
+	principal, ok := h.ownRegistrar(w, r, application)
+	if !ok {
+		return
+	}
+	if why := ownSetNameRefusal(application); why != "" {
+		h.auditOwn("REFUSED", principal, application, "-", why)
+		writeJSON(w, http.StatusBadRequest, ErrorBody{Error: why})
+		return
+	}
+	var req OwnCertificateRequest
+	if err := decodeJSONBody(r, &req); err != nil {
+		h.auditOwn("REFUSED", principal, application, "-", "the request carries no names")
+		writeJSON(w, http.StatusBadRequest, ErrorBody{Error: "the request carries no names"})
+		return
+	}
+	names, err := acme.ValidateOwnNames(h.Domain, req.Names)
+	if err != nil {
+		var refused *acme.OwnNameError
+		if errors.As(err, &refused) && refused.Name != "" {
+			h.auditOwn("REFUSED", principal, application, "-", "name refused: "+refused.Name+" is "+refused.Reason)
+			writeJSON(w, http.StatusBadRequest, NameRefused{Error: "name refused: " + refused.Reason, Name: refused.Name})
+			return
+		}
+		h.auditOwn("REFUSED", principal, application, "-", err.Error())
+		writeJSON(w, http.StatusBadRequest, ErrorBody{Error: err.Error()})
+		return
+	}
+
+	set, changed, err := h.PublicCerts.RegisterOwnSet(r.Context(), application, names)
+	if err != nil {
+		h.Log.Error("register own certificate set failed", "set", application, "err", err)
+		writeJSON(w, http.StatusInternalServerError, ErrorBody{Error: "the own certificate set could not be stored"})
+		return
+	}
+	if changed && h.OnOwnSetChanged != nil {
+		h.OnOwnSetChanged()
+	}
+
+	held := set.Current()
+	if held == nil && h.Temporary != nil {
+		held = h.Temporary.EnsureSet(r.Context(), set)
+	}
+	if held == nil {
+		h.auditOwn("REGISTERED", principal, application, "-", "no certificate yet")
+		writeJSON(w, http.StatusServiceUnavailable, ErrorBody{Error: "no certificate yet"})
+		return
+	}
+	h.auditOwn("REGISTERED", principal, application, held.Serial, "")
+	w.Header().Set("ETag", `"`+held.Serial+`"`)
+	writeJSON(w, http.StatusOK, toPublicCertificateDto(held, set.Name()))
+}
+
+func (h Handler) deleteOwnCertificate(w http.ResponseWriter, r *http.Request) {
+	application := r.PathValue("application")
+	principal, ok := h.ownRegistrar(w, r, application)
+	if !ok {
+		return
+	}
+	if why := ownSetNameRefusal(application); why != "" {
+		h.auditOwn("REFUSED", principal, application, "-", why)
+		writeJSON(w, http.StatusBadRequest, ErrorBody{Error: why})
+		return
+	}
+	existed, err := h.PublicCerts.DeleteOwnSet(r.Context(), application)
+	if err != nil {
+		h.Log.Error("delete own certificate set failed", "set", application, "err", err)
+		writeJSON(w, http.StatusInternalServerError, ErrorBody{Error: "the own certificate set could not be dropped"})
+		return
+	}
+	reason := ""
+	if !existed {
+		reason = "no such set"
+	}
+	h.auditOwn("DROPPED", principal, application, "-", reason)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h Handler) auditOwn(decision, principal, set, serial, reason string) {
+	msg := fmt.Sprintf("certificates decision=%s kind=own principal=%s set=%s serial=%s",
+		decision, ca.Printable(principal), ca.Printable(set), serial)
+	if reason != "" {
+		msg += " reason=" + reason
+	}
+	h.Audit.Info(msg)
 }
 
 func decodeJSONBody(r *http.Request, dst any) error {

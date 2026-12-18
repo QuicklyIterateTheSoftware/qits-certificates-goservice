@@ -71,6 +71,7 @@ type WorkloadCertificateDto struct {
 // PublicCertificateDto matches docs/openapi.yml#/components/schemas/PublicCertificateDto.
 type PublicCertificateDto struct {
 	Kind        string   `json:"kind"`
+	Set         string   `json:"set"`
 	Serial      string   `json:"serial"`
 	Names       []string `json:"names"`
 	NotBefore   string   `json:"notBefore"`
@@ -92,14 +93,33 @@ type HolderDto struct {
 
 // PublicCertificateStatusDto matches docs/openapi.yml#/components/schemas/PublicCertificateStatusDto.
 type PublicCertificateStatusDto struct {
-	Serial    *string     `json:"serial"`
-	Names     []string    `json:"names"`
-	NotBefore *string     `json:"notBefore"`
-	NotAfter  *string     `json:"notAfter"`
-	Staging   *bool       `json:"staging"`
-	Mode      string      `json:"mode"`
-	Holders   []HolderDto `json:"holders"`
-	Temporary *bool       `json:"temporary"`
+	Serial    *string           `json:"serial"`
+	Names     []string          `json:"names"`
+	NotBefore *string           `json:"notBefore"`
+	NotAfter  *string           `json:"notAfter"`
+	Staging   *bool             `json:"staging"`
+	Mode      string            `json:"mode"`
+	Holders   []HolderDto       `json:"holders"`
+	Temporary *bool             `json:"temporary"`
+	OwnSets   []OwnSetStatusDto `json:"ownSets"`
+}
+
+// OwnSetStatusDto matches docs/openapi.yml#/components/schemas/OwnSetStatusDto:
+// one own certificate set, never its key.
+type OwnSetStatusDto struct {
+	Application string      `json:"application"`
+	Serial      *string     `json:"serial"`
+	Names       []string    `json:"names"`
+	NotBefore   *string     `json:"notBefore"`
+	NotAfter    *string     `json:"notAfter"`
+	Temporary   *bool       `json:"temporary"`
+	Staging     *bool       `json:"staging"`
+	Holders     []HolderDto `json:"holders"`
+}
+
+// OwnCertificateRequest matches docs/openapi.yml#/components/schemas/OwnCertificateRequest.
+type OwnCertificateRequest struct {
+	Names []string `json:"names"`
 }
 
 func toAnchorDto(a ca.Anchor) AnchorDto {
@@ -121,13 +141,14 @@ func toAnchorDto(a ca.Anchor) AnchorDto {
 	}
 }
 
-func toPublicCertificateDto(p *acme.LoadedPair) PublicCertificateDto {
+func toPublicCertificateDto(p *acme.LoadedPair, set string) PublicCertificateDto {
 	names := p.Names
 	if names == nil {
 		names = []string{}
 	}
 	return PublicCertificateDto{
 		Kind:        "public",
+		Set:         set,
 		Serial:      p.Serial,
 		Names:       names,
 		NotBefore:   p.NotBefore.UTC().Format(time.RFC3339),
@@ -141,7 +162,7 @@ func toPublicCertificateDto(p *acme.LoadedPair) PublicCertificateDto {
 	}
 }
 
-func toPublicCertificateStatusDto(p *acme.LoadedPair, holders []publiccert.HolderRecord) PublicCertificateStatusDto {
+func toHolderDtos(holders []publiccert.HolderRecord) []HolderDto {
 	hs := make([]HolderDto, 0, len(holders))
 	for _, h := range holders {
 		hs = append(hs, HolderDto{
@@ -150,9 +171,42 @@ func toPublicCertificateStatusDto(p *acme.LoadedPair, holders []publiccert.Holde
 			SeenAt: h.SeenAt.UTC().Format(time.RFC3339),
 		})
 	}
+	return hs
+}
+
+func toOwnSetStatusDto(set *publiccert.CertSet, holders []publiccert.HolderRecord) OwnSetStatusDto {
+	names := set.Names()
+	if names == nil {
+		names = []string{}
+	}
+	dto := OwnSetStatusDto{
+		Application: set.Name(),
+		Names:       names,
+		Holders:     toHolderDtos(holders),
+	}
+	if p := set.Current(); p != nil {
+		ser := p.Serial
+		nb := p.NotBefore.UTC().Format(time.RFC3339)
+		na := p.NotAfter.UTC().Format(time.RFC3339)
+		stg := p.Staging
+		tmp := p.Temporary
+		dto.Serial = &ser
+		dto.NotBefore = &nb
+		dto.NotAfter = &na
+		dto.Staging = &stg
+		dto.Temporary = &tmp
+	}
+	return dto
+}
+
+func toPublicCertificateStatusDto(p *acme.LoadedPair, holders []publiccert.HolderRecord, ownSets []OwnSetStatusDto) PublicCertificateStatusDto {
+	if ownSets == nil {
+		ownSets = []OwnSetStatusDto{}
+	}
 	dto := PublicCertificateStatusDto{
 		Mode:    "writer",
-		Holders: hs,
+		Holders: toHolderDtos(holders),
+		OwnSets: ownSets,
 	}
 	if p != nil {
 		ser := p.Serial

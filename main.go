@@ -202,12 +202,13 @@ func run(ctx context.Context) (err error) {
 	}
 
 	mgr = publiccert.NewManager(publiccert.ManagerConfig{
-		Mode:            cfg.ACMEMode,
-		Domain:          cfg.Domain,
-		Environments:    cfg.ACMEEnvironments,
-		AdditionalNames: cfg.ACMEAdditionalNames,
-		RenewBefore:     cfg.ACMERenewBefore,
-		Debounce:        cfg.ACMEDebounce,
+		Mode:             cfg.ACMEMode,
+		Domain:           cfg.Domain,
+		Environments:     cfg.ACMEEnvironments,
+		AdditionalNames:  cfg.ACMEAdditionalNames,
+		RenewBefore:      cfg.ACMERenewBefore,
+		Debounce:         cfg.ACMEDebounce,
+		OwnOrdersPerWeek: cfg.OwnOrdersPerWeek,
 	}, pool, projects, publicCerts, orders, nil, log)
 
 	temporary := publiccert.NewTemporaryCertificate(
@@ -220,8 +221,17 @@ func run(ctx context.Context) (err error) {
 		log.Error("startup reload of public certificate store failed", "err", err)
 	}
 	publicCerts.LogOwnStoreReport()
+	// Own certificate sets (qits-3417): registered by the deployer, each in its own stores.
+	if err := publicCerts.LoadOwnSets(ctx); err != nil {
+		log.Error("startup load of own certificate sets failed", "err", err)
+	} else if sets := publicCerts.OwnSets(); len(sets) > 0 {
+		log.Info("own certificate sets loaded", "sets", len(sets))
+	}
 	if cfg.TemporaryAtStart && publicCerts.Trusted() == nil {
 		temporary.EnsureSafely(ctx)
+	}
+	if cfg.TemporaryAtStart {
+		temporary.EnsureOwnSets(ctx)
 	}
 	if err := announcer.ReplayUnannounced(ctx); err != nil {
 		log.Warn("startup replay of unannounced public serials failed", "err", err)
@@ -247,10 +257,14 @@ func run(ctx context.Context) (err error) {
 		PublicCerts: publicCerts,
 		Temporary:   temporary,
 		Environment: cfg.Environment,
-		Validator:   validator,
-		Probes:      &probes,
-		Log:         log,
-		Audit:       auditLog,
+		Domain:      cfg.Domain,
+		// Only the listed applications (the deployer) register and drop own sets.
+		OwnRegistrars:   cfg.OwnRegistrars,
+		OnOwnSetChanged: func() { mgr.RequestReconcile(ctx) },
+		Validator:       validator,
+		Probes:          &probes,
+		Log:             log,
+		Audit:           auditLog,
 	})
 	gated := ingress.Wrap(appHandler, ingress.Options{
 		Gate:     &auth.Normalizer{Validator: validator, Client: tokens, Domain: cfg.Domain, Log: log},
@@ -293,6 +307,7 @@ func run(ctx context.Context) (err error) {
 	// Temporary platform-CA certificate check (1h).
 	startTicker(bgCtx, &bgWG, time.Hour, func() {
 		temporary.EnsureSafely(bgCtx)
+		temporary.EnsureOwnSets(bgCtx)
 	})
 
 	// Periodic ACME reconcile (12h) + optional startup debounced reconcile.
@@ -308,7 +323,7 @@ func run(ctx context.Context) (err error) {
 	go func() {
 		defer bgWG.Done()
 		runDailyAt(bgCtx, 6, 0, func() {
-			if passErr := expiring.Pass(bgCtx, publicCerts.Current()); passErr != nil {
+			if passErr := publicCerts.PassExpiring(bgCtx); passErr != nil {
 				log.Error("daily expiring holders pass failed", "err", passErr)
 			}
 		})

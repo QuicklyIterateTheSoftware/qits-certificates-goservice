@@ -35,6 +35,43 @@ func (q *Queries) AcquireAcmeLease(ctx context.Context, arg AcquireAcmeLeasePara
 	return result.RowsAffected(), nil
 }
 
+const countOwnSetOrdersSince = `-- name: CountOwnSetOrdersSince :one
+select count(*)
+from certificates_public_serial
+where source = 'ORDERED'
+  and set_name <> 'wildcard'
+  and recorded_at >= $1
+  and issuer not like 'CN=qits platform CA %'
+  and issuer not like '%,CN=qits platform CA %'
+`
+
+// Let's Encrypt orders placed for own sets since $1: temporary platform-CA
+// certificates are recorded as ORDERED too, and are not orders.
+func (q *Queries) CountOwnSetOrdersSince(ctx context.Context, recordedAt pgtype.Timestamptz) (int64, error) {
+	row := q.db.QueryRow(ctx, countOwnSetOrdersSince, recordedAt)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const deleteHolderRowsOfSet = `-- name: DeleteHolderRowsOfSet :exec
+delete from certificates_holder h
+using certificates_public_serial s
+where s.serial = h.serial
+  and s.set_name = $1
+  and h.holder = $2
+`
+
+type DeleteHolderRowsOfSetParams struct {
+	SetName string
+	Holder  string
+}
+
+func (q *Queries) DeleteHolderRowsOfSet(ctx context.Context, arg DeleteHolderRowsOfSetParams) error {
+	_, err := q.db.Exec(ctx, deleteHolderRowsOfSet, arg.SetName, arg.Holder)
+	return err
+}
+
 const deleteOtherHolderSerials = `-- name: DeleteOtherHolderSerials :exec
 delete from certificates_holder
 where holder = $1
@@ -51,8 +88,21 @@ func (q *Queries) DeleteOtherHolderSerials(ctx context.Context, arg DeleteOtherH
 	return err
 }
 
+const deleteOwnSet = `-- name: DeleteOwnSet :execrows
+delete from certificates_own_set
+where application = $1
+`
+
+func (q *Queries) DeleteOwnSet(ctx context.Context, application string) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOwnSet, application)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const findPublicSerial = `-- name: FindPublicSerial :one
-select serial, names, not_before, not_after, issuer, staging, source, recorded_at, announced
+select serial, names, not_before, not_after, issuer, staging, source, recorded_at, announced, set_name
 from certificates_public_serial
 where serial = $1
 `
@@ -70,6 +120,25 @@ func (q *Queries) FindPublicSerial(ctx context.Context, serial string) (Certific
 		&i.Source,
 		&i.RecordedAt,
 		&i.Announced,
+		&i.SetName,
+	)
+	return i, err
+}
+
+const getOwnSet = `-- name: GetOwnSet :one
+select application, names, registered_at, updated_at
+from certificates_own_set
+where application = $1
+`
+
+func (q *Queries) GetOwnSet(ctx context.Context, application string) (CertificatesOwnSet, error) {
+	row := q.db.QueryRow(ctx, getOwnSet, application)
+	var i CertificatesOwnSet
+	err := row.Scan(
+		&i.Application,
+		&i.Names,
+		&i.RegisteredAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -120,6 +189,67 @@ func (q *Queries) ListHolders(ctx context.Context) ([]CertificatesHolder, error)
 	return items, nil
 }
 
+const listHoldersOfSet = `-- name: ListHoldersOfSet :many
+select h.holder, h.serial, h.seen_at
+from certificates_holder h
+left join certificates_public_serial s on s.serial = h.serial
+where coalesce(s.set_name, 'wildcard') = $1
+order by h.holder, h.serial
+`
+
+// Holders of the set's serials; a serial this service never recorded counts
+// as the wildcard's, as every serial did before own sets.
+func (q *Queries) ListHoldersOfSet(ctx context.Context, setName string) ([]CertificatesHolder, error) {
+	rows, err := q.db.Query(ctx, listHoldersOfSet, setName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CertificatesHolder
+	for rows.Next() {
+		var i CertificatesHolder
+		if err := rows.Scan(&i.Holder, &i.Serial, &i.SeenAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOwnSets = `-- name: ListOwnSets :many
+select application, names, registered_at, updated_at
+from certificates_own_set
+order by application
+`
+
+func (q *Queries) ListOwnSets(ctx context.Context) ([]CertificatesOwnSet, error) {
+	rows, err := q.db.Query(ctx, listOwnSets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CertificatesOwnSet
+	for rows.Next() {
+		var i CertificatesOwnSet
+		if err := rows.Scan(
+			&i.Application,
+			&i.Names,
+			&i.RegisteredAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPresentProjects = `-- name: ListPresentProjects :many
 select slug, supports_environments
 from certificates_project
@@ -153,7 +283,7 @@ func (q *Queries) ListPresentProjects(ctx context.Context) ([]ListPresentProject
 }
 
 const listUnannouncedPublicSerials = `-- name: ListUnannouncedPublicSerials :many
-select serial, names, not_before, not_after, issuer, staging, source, recorded_at, announced
+select serial, names, not_before, not_after, issuer, staging, source, recorded_at, announced, set_name
 from certificates_public_serial
 where not announced
 order by recorded_at, serial
@@ -178,6 +308,7 @@ func (q *Queries) ListUnannouncedPublicSerials(ctx context.Context) ([]Certifica
 			&i.Source,
 			&i.RecordedAt,
 			&i.Announced,
+			&i.SetName,
 		); err != nil {
 			return nil, err
 		}
@@ -201,23 +332,24 @@ func (q *Queries) MarkPublicSerialAnnounced(ctx context.Context, serial string) 
 }
 
 const previousTrustedPublicSerial = `-- name: PreviousTrustedPublicSerial :one
-select s.serial, s.names, s.not_before, s.not_after, s.issuer, s.staging, s.source, s.recorded_at, s.announced
+select s.serial, s.names, s.not_before, s.not_after, s.issuer, s.staging, s.source, s.recorded_at, s.announced, s.set_name
 from certificates_public_serial s
 where s.serial <> $1
+  and s.set_name = $2
   and s.issuer not like 'CN=qits platform CA %'
   and s.issuer not like '%,CN=qits platform CA %'
-  and s.recorded_at <= (select sub.recorded_at from certificates_public_serial sub where sub.serial = $2)
+  and s.recorded_at <= (select sub.recorded_at from certificates_public_serial sub where sub.serial = $1)
 order by s.recorded_at desc, s.serial desc
 limit 1
 `
 
 type PreviousTrustedPublicSerialParams struct {
-	Serial   string
-	Serial_2 string
+	Serial  string
+	SetName string
 }
 
 func (q *Queries) PreviousTrustedPublicSerial(ctx context.Context, arg PreviousTrustedPublicSerialParams) (CertificatesPublicSerial, error) {
-	row := q.db.QueryRow(ctx, previousTrustedPublicSerial, arg.Serial, arg.Serial_2)
+	row := q.db.QueryRow(ctx, previousTrustedPublicSerial, arg.Serial, arg.SetName)
 	var i CertificatesPublicSerial
 	err := row.Scan(
 		&i.Serial,
@@ -229,14 +361,15 @@ func (q *Queries) PreviousTrustedPublicSerial(ctx context.Context, arg PreviousT
 		&i.Source,
 		&i.RecordedAt,
 		&i.Announced,
+		&i.SetName,
 	)
 	return i, err
 }
 
 const recordPublicSerial = `-- name: RecordPublicSerial :execrows
 insert into certificates_public_serial (
-    serial, names, not_before, not_after, issuer, staging, source, recorded_at
-) values ($1, $2, $3, $4, $5, $6, $7, $8)
+    serial, names, not_before, not_after, issuer, staging, source, recorded_at, set_name
+) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 on conflict (serial) do nothing
 `
 
@@ -249,6 +382,7 @@ type RecordPublicSerialParams struct {
 	Staging    bool
 	Source     string
 	RecordedAt pgtype.Timestamptz
+	SetName    string
 }
 
 func (q *Queries) RecordPublicSerial(ctx context.Context, arg RecordPublicSerialParams) (int64, error) {
@@ -261,6 +395,7 @@ func (q *Queries) RecordPublicSerial(ctx context.Context, arg RecordPublicSerial
 		arg.Staging,
 		arg.Source,
 		arg.RecordedAt,
+		arg.SetName,
 	)
 	if err != nil {
 		return 0, err
@@ -294,6 +429,25 @@ type UpsertHolderParams struct {
 
 func (q *Queries) UpsertHolder(ctx context.Context, arg UpsertHolderParams) error {
 	_, err := q.db.Exec(ctx, upsertHolder, arg.Holder, arg.Serial, arg.SeenAt)
+	return err
+}
+
+const upsertOwnSet = `-- name: UpsertOwnSet :exec
+insert into certificates_own_set (application, names, registered_at, updated_at)
+values ($1, $2, $3, $3)
+on conflict (application) do update
+    set names      = excluded.names,
+        updated_at = excluded.updated_at
+`
+
+type UpsertOwnSetParams struct {
+	Application  string
+	Names        string
+	RegisteredAt pgtype.Timestamptz
+}
+
+func (q *Queries) UpsertOwnSet(ctx context.Context, arg UpsertOwnSetParams) error {
+	_, err := q.db.Exec(ctx, upsertOwnSet, arg.Application, arg.Names, arg.RegisteredAt)
 	return err
 }
 

@@ -29,6 +29,12 @@ type Config struct {
 	WorkloadValidity  time.Duration
 	LeafRequesters    []string
 
+	// OwnRegistrars are the applications that may register and drop own
+	// certificate sets (qits-3417); OwnOrdersPerWeek caps the Let's Encrypt
+	// orders placed for own sets in any rolling 7 days.
+	OwnRegistrars    []string
+	OwnOrdersPerWeek int
+
 	ACMEMode             acme.Mode
 	ACMEEmail            string
 	ACMEEnvironments     []string
@@ -112,6 +118,20 @@ func Load() (Config, error) {
 		if t := strings.TrimSpace(r); t != "" {
 			cfg.LeafRequesters = append(cfg.LeafRequesters, t)
 		}
+	}
+
+	for _, r := range strings.Split(envOr("QITS_CERTIFICATES_OWN_REGISTRARS", "qits-deployments"), ",") {
+		if t := strings.TrimSpace(r); t != "" {
+			cfg.OwnRegistrars = append(cfg.OwnRegistrars, t)
+		}
+	}
+	cfg.OwnOrdersPerWeek = 20
+	if raw := strings.TrimSpace(os.Getenv("QITS_CERTIFICATES_OWN_ORDERS_PER_WEEK")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			return cfg, fmt.Errorf("QITS_CERTIFICATES_OWN_ORDERS_PER_WEEK: %q is not a count", raw)
+		}
+		cfg.OwnOrdersPerWeek = n
 	}
 
 	cfg.ACMEEmail = envOr("QITS_CERTIFICATES_ACME_EMAIL", "hostmaster@"+cfg.Domain)

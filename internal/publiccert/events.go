@@ -35,6 +35,7 @@ type EventPublisher interface {
 // CertificateIssuedPayload matches docs/events/CertificateIssued.json.
 type CertificateIssuedPayload struct {
 	Kind           string   `json:"kind"`
+	Set            string   `json:"set"`
 	Serial         string   `json:"serial"`
 	PreviousSerial *string  `json:"previousSerial"`
 	Names          []string `json:"names"`
@@ -50,6 +51,7 @@ type CertificateIssuedPayload struct {
 // CertificateExpiringPayload matches docs/events/CertificateExpiring.json.
 type CertificateExpiringPayload struct {
 	Kind          string `json:"kind"`
+	Set           string `json:"set"`
 	Holder        string `json:"holder"`
 	Serial        string `json:"serial"`
 	NotAfter      string `json:"notAfter"`
@@ -75,8 +77,9 @@ func NewIssuedAnnouncer(pool *db.Pool, bus EventPublisher, now func() time.Time,
 	return &IssuedAnnouncer{pool: pool, bus: bus, now: now, log: log}
 }
 
-// RecordAndAnnounce inserts serial if new and publishes CertificateIssued once.
-func (a *IssuedAnnouncer) RecordAndAnnounce(ctx context.Context, pair *acme.LoadedPair, source string) error {
+// RecordAndAnnounce inserts serial for set ("wildcard" or an own set's
+// application) if new and publishes CertificateIssued once.
+func (a *IssuedAnnouncer) RecordAndAnnounce(ctx context.Context, set string, pair *acme.LoadedPair, source string) error {
 	if a.pool == nil || pair == nil {
 		return nil
 	}
@@ -90,6 +93,7 @@ func (a *IssuedAnnouncer) RecordAndAnnounce(ctx context.Context, pair *acme.Load
 		Staging:    pair.Staging,
 		Source:     source,
 		RecordedAt: pgtype.Timestamptz{Time: a.now().UTC(), Valid: true},
+		SetName:    set,
 	})
 	if err != nil {
 		return fmt.Errorf("record public serial %s: %w", pair.Serial, err)
@@ -136,9 +140,10 @@ func (a *IssuedAnnouncer) announceRow(ctx context.Context, row store.Certificate
 
 	var prevSerial *string
 	var prevNames []string
+	// The previous serial, and the names added and removed, are those of the same set.
 	prev, err := q.PreviousTrustedPublicSerial(ctx, store.PreviousTrustedPublicSerialParams{
-		Serial:   row.Serial,
-		Serial_2: row.Serial,
+		Serial:  row.Serial,
+		SetName: row.SetName,
 	})
 	if err == nil {
 		s := prev.Serial
@@ -151,6 +156,7 @@ func (a *IssuedAnnouncer) announceRow(ctx context.Context, row store.Certificate
 	added, removed := diffNames(prevNames, names)
 	payload := CertificateIssuedPayload{
 		Kind:           "public",
+		Set:            row.SetName,
 		Serial:         row.Serial,
 		PreviousSerial: prevSerial,
 		Names:          names,
@@ -163,6 +169,9 @@ func (a *IssuedAnnouncer) announceRow(ctx context.Context, row store.Certificate
 		Temporary:      acme.IsTemporaryIssuer(row.Issuer),
 	}
 	desc := fmt.Sprintf("Public certificate %s issued (%s)", row.Serial, row.Source)
+	if row.SetName != WildcardSet {
+		desc = fmt.Sprintf("Own certificate %s of %s issued (%s)", row.Serial, row.SetName, row.Source)
+	}
 	if _, err := a.bus.Publish(ctx, eventstream.Event{
 		Name:        EventCertificateIssued,
 		Payload:     payload,
@@ -195,22 +204,29 @@ func NewExpiringHolders(pool *db.Pool, bus EventPublisher, now func() time.Time,
 	return &ExpiringHolders{pool: pool, bus: bus, now: now, log: log}
 }
 
-// Pass checks every holder against current and publishes CertificateExpiring as due.
+// Pass checks every holder of the wildcard against current and publishes
+// CertificateExpiring as due.
 func (e *ExpiringHolders) Pass(ctx context.Context, current *acme.LoadedPair) error {
+	return e.PassSet(ctx, WildcardSet, current)
+}
+
+// PassSet checks every holder of set's serials against current, the set's
+// served pair, and publishes CertificateExpiring as due.
+func (e *ExpiringHolders) PassSet(ctx context.Context, set string, current *acme.LoadedPair) error {
 	if current == nil || e.pool == nil {
 		return nil
 	}
 	now := e.now().UTC()
 	if current.Temporary {
 		e.log.Warn("The public certificate served is the TEMPORARY platform-CA certificate",
-			"serial", current.Serial, "notAfter", current.NotAfter)
+			"set", set, "serial", current.Serial, "notAfter", current.NotAfter)
 	} else if !now.Before(current.NotAfter.Add(-expiringLeadWindow)) {
 		e.log.Error("The public certificate expires soon and no newer serial exists. Check this service's orders.",
-			"serial", current.Serial, "notAfter", current.NotAfter)
+			"set", set, "serial", current.Serial, "notAfter", current.NotAfter)
 	}
 
 	q := store.New(e.pool)
-	holders, err := q.ListHolders(ctx)
+	holders, err := q.ListHoldersOfSet(ctx, set)
 	if err != nil {
 		return err
 	}
@@ -235,13 +251,14 @@ func (e *ExpiringHolders) Pass(ctx context.Context, current *acme.LoadedPair) er
 		}
 		payload := CertificateExpiringPayload{
 			Kind:          "public",
+			Set:           set,
 			Holder:        h.Holder,
 			Serial:        h.Serial,
 			NotAfter:      notAfter.Format(time.RFC3339),
 			CurrentSerial: current.Serial,
 		}
 		e.log.Warn("holder still holds superseded public certificate",
-			"holder", h.Holder, "serial", h.Serial, "notAfter", notAfter, "currentSerial", current.Serial)
+			"set", set, "holder", h.Holder, "serial", h.Serial, "notAfter", notAfter, "currentSerial", current.Serial)
 		if e.bus == nil {
 			continue
 		}

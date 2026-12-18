@@ -38,24 +38,36 @@ where lease_name = 'certificate'
 
 -- name: RecordPublicSerial :execrows
 insert into certificates_public_serial (
-    serial, names, not_before, not_after, issuer, staging, source, recorded_at
-) values ($1, $2, $3, $4, $5, $6, $7, $8)
+    serial, names, not_before, not_after, issuer, staging, source, recorded_at, set_name
+) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 on conflict (serial) do nothing;
 
 -- name: FindPublicSerial :one
-select serial, names, not_before, not_after, issuer, staging, source, recorded_at, announced
+select serial, names, not_before, not_after, issuer, staging, source, recorded_at, announced, set_name
 from certificates_public_serial
 where serial = $1;
 
 -- name: PreviousTrustedPublicSerial :one
-select s.serial, s.names, s.not_before, s.not_after, s.issuer, s.staging, s.source, s.recorded_at, s.announced
+select s.serial, s.names, s.not_before, s.not_after, s.issuer, s.staging, s.source, s.recorded_at, s.announced, s.set_name
 from certificates_public_serial s
-where s.serial <> $1
+where s.serial <> sqlc.arg(serial)
+  and s.set_name = sqlc.arg(set_name)
   and s.issuer not like 'CN=qits platform CA %'
   and s.issuer not like '%,CN=qits platform CA %'
-  and s.recorded_at <= (select sub.recorded_at from certificates_public_serial sub where sub.serial = $2)
+  and s.recorded_at <= (select sub.recorded_at from certificates_public_serial sub where sub.serial = sqlc.arg(serial))
 order by s.recorded_at desc, s.serial desc
 limit 1;
+
+-- name: CountOwnSetOrdersSince :one
+-- Let's Encrypt orders placed for own sets since $1: temporary platform-CA
+-- certificates are recorded as ORDERED too, and are not orders.
+select count(*)
+from certificates_public_serial
+where source = 'ORDERED'
+  and set_name <> 'wildcard'
+  and recorded_at >= $1
+  and issuer not like 'CN=qits platform CA %'
+  and issuer not like '%,CN=qits platform CA %';
 
 -- name: MarkPublicSerialAnnounced :exec
 update certificates_public_serial
@@ -63,7 +75,7 @@ set announced = true
 where serial = $1;
 
 -- name: ListUnannouncedPublicSerials :many
-select serial, names, not_before, not_after, issuer, staging, source, recorded_at, announced
+select serial, names, not_before, not_after, issuer, staging, source, recorded_at, announced, set_name
 from certificates_public_serial
 where not announced
 order by recorded_at, serial;
@@ -83,3 +95,40 @@ where holder = $1
 select holder, serial, seen_at
 from certificates_holder
 order by holder, serial;
+
+-- name: ListHoldersOfSet :many
+-- Holders of the set's serials; a serial this service never recorded counts
+-- as the wildcard's, as every serial did before own sets.
+select h.holder, h.serial, h.seen_at
+from certificates_holder h
+left join certificates_public_serial s on s.serial = h.serial
+where coalesce(s.set_name, 'wildcard') = $1
+order by h.holder, h.serial;
+
+-- name: DeleteHolderRowsOfSet :exec
+delete from certificates_holder h
+using certificates_public_serial s
+where s.serial = h.serial
+  and s.set_name = $1
+  and h.holder = $2;
+
+-- name: GetOwnSet :one
+select application, names, registered_at, updated_at
+from certificates_own_set
+where application = $1;
+
+-- name: ListOwnSets :many
+select application, names, registered_at, updated_at
+from certificates_own_set
+order by application;
+
+-- name: UpsertOwnSet :exec
+insert into certificates_own_set (application, names, registered_at, updated_at)
+values ($1, $2, $3, $3)
+on conflict (application) do update
+    set names      = excluded.names,
+        updated_at = excluded.updated_at;
+
+-- name: DeleteOwnSet :execrows
+delete from certificates_own_set
+where application = $1;

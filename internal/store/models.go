@@ -20,6 +20,13 @@ type CertificatesHolder struct {
 	SeenAt pgtype.Timestamptz
 }
 
+type CertificatesOwnSet struct {
+	Application  string
+	Names        string
+	RegisteredAt pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
 type CertificatesProject struct {
 	Slug                 string
 	ProjectID            string
@@ -40,4 +47,5 @@ type CertificatesPublicSerial struct {
 	Source     string
 	RecordedAt pgtype.Timestamptz
 	Announced  bool
+	SetName    string
 }

@@ -61,9 +61,10 @@ func (m Mode) DirectoryURL() string {
 	}
 }
 
-// Orders is the seam to Let's Encrypt replaced by a stub in tests.
+// Orders is the seam to Let's Encrypt replaced by a stub in tests. The issued
+// pair is installed in dest: the wildcard's trusted store or an own set's.
 type Orders interface {
-	Order(ctx context.Context, names []string) (*LoadedPair, error)
+	Order(ctx context.Context, names []string, dest *PemCertificateStore) (*LoadedPair, error)
 }
 
 // Issuer orders wildcard/multi-SAN certificates from an ACME CA using DNS-01.
@@ -71,7 +72,7 @@ type Issuer struct {
 	DirectoryURL string
 	AccountDir   string
 	Email        string
-	Store        *PemCertificateStore
+	Store        *PemCertificateStore // default destination when Order is given none
 	DNS          DNSChallengeProvider
 	Propagation  PropagationChecker
 	Now          func() time.Time
@@ -84,10 +85,16 @@ func (i *Issuer) AccountKeyPath() string {
 }
 
 // Order executes the full ACME DNS-01 flow for names and installs the issued
-// certificate in i.Store.
-func (i *Issuer) Order(ctx context.Context, names []string) (*LoadedPair, error) {
+// certificate in dest (i.Store when dest is nil).
+func (i *Issuer) Order(ctx context.Context, names []string, dest *PemCertificateStore) (*LoadedPair, error) {
 	if len(names) == 0 {
 		return nil, errors.New("acme: no names to order")
+	}
+	if dest == nil {
+		dest = i.Store
+	}
+	if dest == nil {
+		return nil, errors.New("acme: no store to install the certificate in")
 	}
 	nowFn := i.Now
 	if nowFn == nil {
@@ -229,7 +236,7 @@ func (i *Issuer) Order(ctx context.Context, names []string) (*LoadedPair, error)
 		chainPEM.Write(ca.EncodeCert(der))
 	}
 
-	return i.Store.Install(leafKey, chainPEM.String(), nowFn())
+	return dest.Install(leafKey, chainPEM.String(), nowFn())
 }
 
 func loadOrCreateAccountKey(path string) (crypto.Signer, error) {
