@@ -67,7 +67,7 @@ func TestOwnSetSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.OwnRegistrars) != 1 || cfg.OwnRegistrars[0] != "qits-deployments" || cfg.OwnOrdersPerWeek != 20 {
+	if len(cfg.OwnRegistrars) != 1 || cfg.OwnRegistrars[0] != "qits-deployments-goservice" || cfg.OwnOrdersPerWeek != 20 {
 		t.Fatalf("defaults: registrars=%v perWeek=%d", cfg.OwnRegistrars, cfg.OwnOrdersPerWeek)
 	}
 

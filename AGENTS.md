@@ -3,7 +3,7 @@
 ## Conventions
 
 - **Never leak private key material** into logs, health checks, error bodies, or any endpoint other than `GET /certificates/api/public-certificate` and `PUT /certificates/api/own-certificates/{application}` on the TLS port `:443`.
-- **Own certificate sets (qits-3417)**: an application with an own set is never served the wildcard key, not even while its own set holds no pair (`503` instead). Only `QITS_CERTIFICATES_OWN_REGISTRARS` (default `qits-deployments`) may register or drop sets. The wildcard and each own set share one code path (`publiccert.CertSet`); only the wildcard feeds the `:443` swap (`OwnPublicCertificate`) and `SeedExport`. Own-set orders stay within `QITS_CERTIFICATES_OWN_ORDERS_PER_WEEK`; the wildcard is never held back by them.
+- **Own certificate sets (qits-3417)**: an application with an own set is never served the wildcard key, not even while its own set holds no pair (`503` instead). Only `QITS_CERTIFICATES_OWN_REGISTRARS` (default `qits-deployments-goservice`) may register or drop sets. The wildcard and each own set share one code path (`publiccert.CertSet`); only the wildcard feeds the `:443` swap (`OwnPublicCertificate`) and `SeedExport`. Own-set orders stay within `QITS_CERTIFICATES_OWN_ORDERS_PER_WEEK`; the wildcard is never held back by them.
 - **On-disk volume compatibility (`/work/ca`)**:
   - Anchors live under `/work/ca/anchors/<uuidv7>/{cert.pem,key.pem,state.json}` with atomic `0600` temp-file writes, `fsync`, `chmod`, and `rename()`. Unreadable directories are logged at `ERROR` and never deleted.
   - Anchor private keys are never cached in memory; `Anchors.Signer()` reads and verifies `key.pem` from disk on every signing call.

@@ -120,7 +120,7 @@ func Load() (Config, error) {
 		}
 	}
 
-	for _, r := range strings.Split(envOr("QITS_CERTIFICATES_OWN_REGISTRARS", "qits-deployments"), ",") {
+	for _, r := range strings.Split(envOr("QITS_CERTIFICATES_OWN_REGISTRARS", "qits-deployments-goservice"), ",") {
 		if t := strings.TrimSpace(r); t != "" {
 			cfg.OwnRegistrars = append(cfg.OwnRegistrars, t)
 		}
