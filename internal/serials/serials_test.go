@@ -1,7 +1,9 @@
 package serials
 
 import (
+	"bytes"
 	"math/big"
+	"strings"
 	"testing"
 )
 
@@ -48,5 +50,76 @@ func TestRandomHasBit127Set(t *testing.T) {
 		if len(Format(n)) != 32 {
 			t.Fatalf("len(Format) = %d, want 32", len(Format(n)))
 		}
+	}
+}
+
+// The live serial of 2026-12-06: 35 hex digits; openssl prints the DER bytes, 0623F14E...
+const live = "623f14e625db4adbeb0b7f40cea856549e5"
+
+func TestTheCanonicalFormIsLowerHexWithoutLeadingZeros(t *testing.T) {
+	serial, _ := new(big.Int).SetString(live, 16)
+	cases := []struct {
+		name string
+		in   *big.Int
+		want string
+	}{
+		{"the live serial", serial, live},
+		{"one", big.NewInt(1), "1"},
+		{"minus one is its unsigned bytes", big.NewInt(-1), "ff"},
+		{"minus 128 fits one byte", big.NewInt(-128), "80"},
+		{"minus 129 needs two", big.NewInt(-129), "ff7f"},
+		{"minus 255 needs two", big.NewInt(-255), "ff01"},
+		{"minus 2^63", new(big.Int).Neg(new(big.Int).Lsh(big.NewInt(1), 63)), "8000000000000000"},
+		{"nil", nil, "0"},
+	}
+	for _, tc := range cases {
+		if got := Format(tc.in); got != tc.want {
+			t.Errorf("%s: Format = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestAWrittenSerialIsReadWhateverItsCaseOrLeadingZeros(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+		ok   bool
+	}{
+		{"0" + strings.ToUpper(live), live, true},
+		{"000" + live, live, true},
+		{"00:06:23:F0", "623f0", true},
+		{" \t" + live + "\n", live, true},
+		{":::", "", false},
+		{"not hex", "", false},
+		{"", "", false},
+		{"   ", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := Parse(tc.in)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("Parse(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+	if !Same("0"+strings.ToUpper(live), live) {
+		t.Error("Same ignores case and leading zeros")
+	}
+	if Same(live, live+"0") {
+		t.Error("a different serial is not the same")
+	}
+	if Same("not hex", "not hex") {
+		t.Error("two unreadable serials are not the same")
+	}
+}
+
+func TestRandomReadsSixteenBytesOfTheGivenEntropy(t *testing.T) {
+	n, err := Random(bytes.NewReader(make([]byte, 16)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "80000000000000000000000000000000"; Format(n) != want {
+		t.Errorf("Random(zeros) = %s, want %s: bit 127 is always set", Format(n), want)
+	}
+	if _, err := Random(bytes.NewReader(make([]byte, 15))); err == nil || !strings.Contains(err.Error(), "serials: reading entropy") {
+		t.Errorf("Random(short) = %v", err)
 	}
 }

@@ -29,9 +29,9 @@ var (
 	oidExtensionRequest = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 14}
 	oidSubjectAltName   = asn1.ObjectIdentifier{2, 5, 29, 17}
 
-	ipv4LikeRE   = regexp.MustCompile(`^[0-9]+(\.[0-9]+){3}$`)
-	dnsLabelRE   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
-	allDigitsRE  = regexp.MustCompile(`^[0-9]+$`)
+	ipv4LikeRE  = regexp.MustCompile(`^[0-9]+(\.[0-9]+){3}$`)
+	dnsLabelRE  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	allDigitsRE = regexp.MustCompile(`^[0-9]+$`)
 )
 
 // LeafRefusalKind classifies why a leaf request was refused.

@@ -544,11 +544,8 @@ func (a *Anchors) Readiness() Readiness {
 			actives = append(actives, h)
 		}
 	}
-	if len(actives) == 0 {
-		return Readiness{Up: false, Reason: "no anchor is ACTIVE"}
-	}
-	if len(actives) > 1 {
-		return Readiness{Up: false, Reason: fmt.Sprintf("%d anchors are ACTIVE", len(actives))}
+	if len(actives) != 1 {
+		return Readiness{Up: false, Reason: fmt.Sprintf("%d ACTIVE anchors are loaded, not 1", len(actives))}
 	}
 	active := actives[0]
 	if _, err := a.store.LoadKey(active); err != nil {

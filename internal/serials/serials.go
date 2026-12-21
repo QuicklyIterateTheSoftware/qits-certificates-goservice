@@ -9,13 +9,17 @@ import (
 )
 
 // Format returns the canonical serial string: lower-case hex of the unsigned
-// big-endian integer with no leading zero digits ("0" for zero).
+// big-endian integer with no leading zero digits ("0" for zero). A negative
+// serial is read as its minimal two's-complement bytes taken unsigned, as
+// Java's new BigInteger(1, serial.toByteArray()) does (-1 is "ff").
 func Format(n *big.Int) string {
 	if n == nil || n.Sign() == 0 {
 		return "0"
 	}
 	if n.Sign() < 0 {
-		u := new(big.Int).SetBytes(n.Bytes())
+		// The minimal two's-complement width holds the bits of ^n plus a sign bit.
+		width := (new(big.Int).Not(n).BitLen() + 1 + 7) / 8 * 8
+		u := new(big.Int).Add(n, new(big.Int).Lsh(big.NewInt(1), uint(width)))
 		return strings.ToLower(u.Text(16))
 	}
 	return strings.ToLower(n.Text(16))

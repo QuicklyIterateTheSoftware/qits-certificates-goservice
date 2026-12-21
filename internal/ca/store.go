@@ -233,17 +233,17 @@ func (s *AnchorStore) Create(a Anchor, keyPEM []byte) error {
 	}
 	defer func() { _ = os.RemoveAll(staging) }()
 
-	if err := writeAtomic(filepath.Join(staging, "cert.pem"), []byte(a.CertPEM), 0o644); err != nil {
+	if err := atomicWrite(filepath.Join(staging, "cert.pem"), []byte(a.CertPEM), 0o644); err != nil {
 		return &StoreError{Msg: "cannot write cert.pem", Err: err}
 	}
-	if err := writeAtomic(filepath.Join(staging, "key.pem"), keyPEM, 0o600); err != nil {
+	if err := atomicWrite(filepath.Join(staging, "key.pem"), keyPEM, 0o600); err != nil {
 		return &StoreError{Msg: "cannot write key.pem", Err: err}
 	}
 	stateBytes, err := marshalState(a.State)
 	if err != nil {
 		return &StoreError{Msg: "cannot encode state.json", Err: err}
 	}
-	if err := writeAtomic(filepath.Join(staging, "state.json"), stateBytes, 0o644); err != nil {
+	if err := atomicWrite(filepath.Join(staging, "state.json"), stateBytes, 0o644); err != nil {
 		return &StoreError{Msg: "cannot write state.json", Err: err}
 	}
 	if err := os.Rename(staging, target); err != nil {
@@ -259,7 +259,7 @@ func (s *AnchorStore) SaveState(st State) error {
 		return &StoreError{Msg: "cannot encode state.json", Err: err}
 	}
 	path := filepath.Join(s.dir, st.ID, "state.json")
-	if err := writeAtomic(path, stateBytes, 0o644); err != nil {
+	if err := atomicWrite(path, stateBytes, 0o644); err != nil {
 		return &StoreError{Msg: "cannot write state.json", Err: err}
 	}
 	return nil
@@ -310,6 +310,10 @@ func ensureDir(dir string, mode os.FileMode) error {
 	}
 	return os.Chmod(dir, mode)
 }
+
+// atomicWrite is the writer Create and SaveState use; a seam so tests can fail
+// one write part-way through an anchor's creation.
+var atomicWrite = writeAtomic
 
 // writeAtomic creates a 0600 sibling temp file, writes & fsyncs, chmods to
 // mode, and atomically renames over target.
