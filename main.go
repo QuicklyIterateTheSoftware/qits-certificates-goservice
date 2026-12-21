@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -36,6 +37,23 @@ import (
 const (
 	Publisher   = "qits-certificates-goservice"
 	AuditLogger = "eu.wohlben.qits.certificates.audit"
+)
+
+// Seams for main_test.go: production never changes them.
+var (
+	// logOutput receives the service's and the audit log's text records.
+	logOutput io.Writer = os.Stderr
+	// listen opens the plain and the TLS listener, in that order.
+	listen = net.Listen
+	// now is the clock the daily expiring scan is scheduled by.
+	now = time.Now
+	// The background loops' periods.
+	anchorTickEvery    = 24 * time.Hour
+	hostCertEvery      = time.Minute
+	temporaryEvery     = time.Hour
+	acmeReconcileEvery = 12 * time.Hour
+	// shutdownDelay is tlsserve's ShutdownDelay; zero keeps its default.
+	shutdownDelay time.Duration
 )
 
 func main() {
@@ -68,8 +86,8 @@ func run(ctx context.Context) (err error) {
 	}
 	defer shutdown(context.Background())
 
-	log := newLogger(Publisher, exporting, os.Stderr)
-	auditLog := newLogger(AuditLogger, exporting, os.Stderr)
+	log := newLogger(Publisher, exporting, logOutput)
+	auditLog := newLogger(AuditLogger, exporting, logOutput)
 	slog.SetDefault(log)
 	defer func() {
 		if err != nil {
@@ -279,8 +297,13 @@ func run(ctx context.Context) (err error) {
 
 	// 9. Start background loops.
 	bgCtx, bgCancel := context.WithCancel(ctx)
-	defer bgCancel()
 	var bgWG sync.WaitGroup
+	// Every return stops the loops and waits for them, so none outlives run
+	// and the pools it closes (a listener that fails returns early).
+	defer func() {
+		bgCancel()
+		bgWG.Wait()
+	}()
 
 	if bus != nil {
 		bgWG.Add(1)
@@ -291,21 +314,21 @@ func run(ctx context.Context) (err error) {
 	}
 
 	// Daily anchor rotation tick (24h).
-	startTicker(bgCtx, &bgWG, 24*time.Hour, func() {
+	startTicker(bgCtx, &bgWG, anchorTickEvery, func() {
 		if tickErr := anchors.Tick(); tickErr != nil {
 			log.Error("scheduled anchor tick failed", "err", tickErr)
 		}
 	})
 
 	// Own host certificate renewal check (1m).
-	startTicker(bgCtx, &bgWG, time.Minute, func() {
+	startTicker(bgCtx, &bgWG, hostCertEvery, func() {
 		if ensureErr := hostCert.Ensure(); ensureErr != nil {
 			log.Warn("scheduled own host certificate ensure failed", "err", ensureErr)
 		}
 	})
 
 	// Temporary platform-CA certificate check (1h).
-	startTicker(bgCtx, &bgWG, time.Hour, func() {
+	startTicker(bgCtx, &bgWG, temporaryEvery, func() {
 		temporary.EnsureSafely(bgCtx)
 		temporary.EnsureOwnSets(bgCtx)
 		if err := publicCerts.PassTemporaryHolders(bgCtx); err != nil {
@@ -317,7 +340,7 @@ func run(ctx context.Context) (err error) {
 	if cfg.ACMEReconcileAtStart && cfg.ACMEMode != acme.ModeOff {
 		mgr.RequestReconcile(bgCtx)
 	}
-	startTicker(bgCtx, &bgWG, 12*time.Hour, func() {
+	startTicker(bgCtx, &bgWG, acmeReconcileEvery, func() {
 		mgr.Reconcile(bgCtx)
 	})
 
@@ -325,7 +348,7 @@ func run(ctx context.Context) (err error) {
 	bgWG.Add(1)
 	go func() {
 		defer bgWG.Done()
-		runDailyAt(bgCtx, 6, 0, func() {
+		runDailyAt(bgCtx, 6, 0, now, func() {
 			if passErr := publicCerts.PassExpiring(bgCtx); passErr != nil {
 				log.Error("daily expiring holders pass failed", "err", passErr)
 			}
@@ -333,11 +356,11 @@ func run(ctx context.Context) (err error) {
 	}()
 
 	// 10. Start listeners: :8080 (plain) and :443 (the one TLS port, qits-3607).
-	plainLn, err := net.Listen("tcp", cfg.Addr)
+	plainLn, err := listen("tcp", cfg.Addr)
 	if err != nil {
 		return fmt.Errorf("listen plain %s: %w", cfg.Addr, err)
 	}
-	tlsLn, err := net.Listen("tcp", cfg.TLSAddr)
+	tlsLn, err := listen("tcp", cfg.TLSAddr)
 	if err != nil {
 		_ = plainLn.Close()
 		return fmt.Errorf("listen TLS %s: %w", cfg.TLSAddr, err)
@@ -356,6 +379,7 @@ func run(ctx context.Context) (err error) {
 		PlainListener: plainLn,
 		Hosts:         hostCert.Names(),
 		Log:           log,
+		ShutdownDelay: shutdownDelay,
 		Linger:        15 * time.Second,
 	})
 	bgCancel()
@@ -380,14 +404,15 @@ func startTicker(ctx context.Context, wg *sync.WaitGroup, d time.Duration, fn fu
 	}()
 }
 
-func runDailyAt(ctx context.Context, hour, minute int, fn func()) {
+// runDailyAt calls fn every day at hour:minute UTC, by the clock now, until ctx ends.
+func runDailyAt(ctx context.Context, hour, minute int, now func() time.Time, fn func()) {
 	for {
-		now := time.Now().UTC()
-		next := time.Date(now.Year(), now.Month(), now.Day(), hour, minute, 0, 0, time.UTC)
-		if !next.After(now) {
+		current := now().UTC()
+		next := time.Date(current.Year(), current.Month(), current.Day(), hour, minute, 0, 0, time.UTC)
+		if !next.After(current) {
 			next = next.Add(24 * time.Hour)
 		}
-		timer := time.NewTimer(time.Until(next))
+		timer := time.NewTimer(next.Sub(current))
 		select {
 		case <-ctx.Done():
 			timer.Stop()

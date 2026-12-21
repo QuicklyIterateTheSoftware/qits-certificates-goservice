@@ -219,12 +219,22 @@ func envDuration(key string, def time.Duration) (time.Duration, error) {
 	return d, nil
 }
 
-// ParseDuration accepts both Go durations (e.g. "30s", "24h") and ISO-8601
-// durations used by Java configs (e.g. "P1826D", "P30D", "PT30S", "PT10M", "P1DT12H").
+// ParseDuration accepts Go durations (e.g. "30s", "24h"), ISO-8601 durations
+// used by Java configs (e.g. "P1826D", "P30D", "PT30S", "PT10M", "P1DT12H"),
+// and the two short forms Quarkus' duration converter took from the same
+// variables: a bare number of seconds ("30") and a number of days ("14d").
 func ParseDuration(raw string) (time.Duration, error) {
 	s := strings.TrimSpace(raw)
 	if d, err := time.ParseDuration(s); err == nil {
 		return d, nil
+	}
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return time.Duration(n) * time.Second, nil
+	}
+	if days, ok := strings.CutSuffix(strings.ToLower(s), "d"); ok {
+		if n, err := strconv.ParseInt(days, 10, 64); err == nil {
+			return time.Duration(n) * 24 * time.Hour, nil
+		}
 	}
 	upper := strings.ToUpper(s)
 	if !strings.HasPrefix(upper, "P") {
@@ -257,7 +267,7 @@ func ParseDuration(raw string) (time.Duration, error) {
 		}
 		total += d
 	}
-	if total == 0 && s != "PT0S" && s != "P0D" {
+	if datePart == "" && !hasT {
 		return 0, fmt.Errorf("invalid duration %q", raw)
 	}
 	return total, nil
