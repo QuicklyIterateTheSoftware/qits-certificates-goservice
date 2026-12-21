@@ -48,8 +48,10 @@ func Wrap(h http.Handler, o Options) http.Handler {
 	if o.Gate == nil || o.Gate.Validator == nil || o.Sessions == nil {
 		panic("ingress: the gate needs a Normalizer with a Validator and a SessionGate; there is no open mode")
 	}
-	o.Gate.AnonymousPaths = []string{HealthPrefix, AnchorsPath}
-	o.Gate.HealthPaths = nil
+	// Health is anonymous below its prefix; the anchors only on the exact
+	// path: anything under it (rotate) is the admin's and needs a credential.
+	o.Gate.AnonymousPaths = []string{HealthPrefix}
+	o.Gate.HealthPaths = []string{AnchorsPath}
 	o.Sessions.Paths = nil
 	g := &gate{
 		checked: o.Gate.Middleware(h),
