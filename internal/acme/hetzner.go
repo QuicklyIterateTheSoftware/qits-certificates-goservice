@@ -198,7 +198,15 @@ func (h *HetznerDNS) bearer(ctx context.Context) (string, error) {
 	}
 	tctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	return h.tokens.Token(tctx)
+	tok, err := h.tokens.Token(tctx)
+	if err != nil {
+		return "", fmt.Errorf("hetzner dns: obtain bearer: %w", err)
+	}
+	tok = strings.TrimSpace(tok)
+	if tok == "" {
+		return "", fmt.Errorf("hetzner dns: token source returned no bearer")
+	}
+	return tok, nil
 }
 
 func (h *HetznerDNS) doJSON(ctx context.Context, method, relPath string, body any, out any) error {

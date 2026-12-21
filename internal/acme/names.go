@@ -89,11 +89,16 @@ func ComputeCapped(domain string, projects []ProjectEntry, environments, additio
 	}
 
 	// Ensure "qits" is present (env-less fallback if not in DB yet).
+	// Every project slug and environment becomes one label of a wildcard; a value
+	// that is not a single DNS label would put a name of another shape on the
+	// certificate, so it is refused by name rather than ordered.
 	hasQits := false
 	for _, p := range projects {
+		if !IsValidSlug(p.Slug) {
+			return CappedNames{}, fmt.Errorf("project %q is not a DNS label", p.Slug)
+		}
 		if p.Slug == "qits" {
 			hasQits = true
-			break
 		}
 	}
 	allProjects := make([]ProjectEntry, len(projects), len(projects)+1)
@@ -107,6 +112,9 @@ func ComputeCapped(domain string, projects []ProjectEntry, environments, additio
 	seenEnv := map[string]bool{}
 	for _, e := range environments {
 		e = strings.ToLower(strings.TrimSpace(e))
+		if e != "" && !IsValidSlug(e) {
+			return CappedNames{}, fmt.Errorf("environment %q is not a DNS label", e)
+		}
 		if e != "" && !seenEnv[e] {
 			seenEnv[e] = true
 			envs = append(envs, e)
@@ -115,7 +123,7 @@ func ComputeCapped(domain string, projects []ProjectEntry, environments, additio
 
 	// Normalize additionalNames (deduped, preserving order, excluding base names).
 	undroppable := map[string]bool{
-		d:       true,
+		d:        true,
 		"*." + d: true,
 	}
 	var extras []string

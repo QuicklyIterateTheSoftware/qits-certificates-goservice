@@ -23,18 +23,18 @@ const (
 
 // LoadedPair is a validated certificate + private key loaded from a PemCertificateStore.
 type LoadedPair struct {
-	Leaf       *x509.Certificate
-	Serial     string
-	Names      []string
-	NotBefore  time.Time
-	NotAfter   time.Time
-	Issuer     string
-	Staging    bool
-	Temporary  bool
-	CertPEM    string
-	ChainPEM   string
-	KeyPEM     string // always PKCS#8 "BEGIN PRIVATE KEY"
-	TLSCert    tls.Certificate
+	Leaf      *x509.Certificate
+	Serial    string
+	Names     []string
+	NotBefore time.Time
+	NotAfter  time.Time
+	Issuer    string
+	Staging   bool
+	Temporary bool
+	CertPEM   string
+	ChainPEM  string
+	KeyPEM    string // always PKCS#8 "BEGIN PRIVATE KEY"
+	TLSCert   tls.Certificate
 }
 
 // IsTemporaryIssuer reports whether an RFC 2253 issuer string names the platform CA.
@@ -99,10 +99,10 @@ func (s *PemCertificateStore) Install(key crypto.Signer, chainPEM string, now ti
 		return nil, fmt.Errorf("pem store: mkdir generation: %w", err)
 	}
 
-	if err := writeFileMode(filepath.Join(genDir, certFileName), []byte(fullChain), 0o644); err != nil {
+	if err := writeGenerationFile(filepath.Join(genDir, certFileName), []byte(fullChain), 0o644); err != nil {
 		return nil, fmt.Errorf("pem store: write cert: %w", err)
 	}
-	if err := writeFileMode(filepath.Join(genDir, keyFileName), keyPEM, 0o640); err != nil {
+	if err := writeGenerationFile(filepath.Join(genDir, keyFileName), keyPEM, 0o640); err != nil {
 		return nil, fmt.Errorf("pem store: write key: %w", err)
 	}
 
@@ -193,6 +193,10 @@ func buildLoadedPair(certs []*x509.Certificate, pems []string, fullChain, pkcs8P
 		TLSCert:   tlsCert,
 	}, nil
 }
+
+// writeGenerationFile writes one file of a new generation; a test seam so a
+// failed write can be shown to leave `current` where it was.
+var writeGenerationFile = writeFileMode
 
 func writeFileMode(path string, data []byte, mode os.FileMode) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
