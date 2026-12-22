@@ -65,9 +65,10 @@ func New(h Handler) http.Handler {
 	return httpx.Middleware(mux)
 }
 
-// Register mounts all OpenAPI routes, health probes, and OpenAPI docs.
+// Register mounts every route: the API, the health probes and the OpenAPI
+// document. contracts.CheckOpenAPI holds docs/openapi.yml to them.
 func (h Handler) Register(mux Mux) {
-	h.RegisterDocumented(mux)
+	h.registerAPI(mux)
 	if h.Probes != nil {
 		// Mount health under /certificates/q/health/*
 		sub := http.NewServeMux()
@@ -78,9 +79,8 @@ func (h Handler) Register(mux Mux) {
 	mux.Handle("GET /certificates/q/openapi", apidocs.Handler(docs.OpenAPI))
 }
 
-// RegisterDocumented mounts ONLY the routes described in docs/openapi.yml,
-// used by contracts.CheckOpenAPI.
-func (h Handler) RegisterDocumented(mux Mux) {
+// registerAPI mounts the routes below /certificates/api.
+func (h Handler) registerAPI(mux Mux) {
 	mux.Handle("GET /certificates/api/anchors", http.HandlerFunc(h.getAnchors))
 	mux.Handle("POST /certificates/api/anchors/rotate", h.requireRoles(http.HandlerFunc(h.rotateAnchors), auth.RoleAdmin))
 	mux.Handle("POST /certificates/api/leaves", http.HandlerFunc(h.issueLeaf))

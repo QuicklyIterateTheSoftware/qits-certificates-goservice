@@ -2,6 +2,7 @@
 // contract check (qits-integrations-golib/contracts):
 //
 //   - TestOpenAPI: docs/openapi.yml against registered routes
+//   - TestRoles: the callers docs/openapi.yml names against this service
 //   - TestGoldenMasters: golden-masters/ replayed against this service
 //   - TestConsumerPacts: every deployed consumer pact against qits-certificates-service
 //   - TestOwnPacts: pacts/ for qits-idp-service and qits-events-service
@@ -25,7 +26,10 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
 )
 
-func TestMain(m *testing.M) { testkit.Main(m) }
+func TestMain(m *testing.M) {
+	contracts.RoleFindingsFail = true
+	testkit.Main(m)
+}
 
 func start(t *testing.T) (*testkit.Env, *states) {
 	env := testkit.Start(t, testkit.Options{})
@@ -36,7 +40,7 @@ func TestOpenAPI(t *testing.T) {
 	env, _ := start(t)
 	contracts.CheckOpenAPI(t, contracts.OpenAPIOptions{
 		Register: func(m contracts.Mux) {
-			env.Handler.RegisterDocumented(m)
+			env.Handler.Register(m)
 		},
 	})
 }
