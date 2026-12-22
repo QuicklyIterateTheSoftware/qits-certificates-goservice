@@ -4,42 +4,68 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
 	"strings"
-	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// fakeNameserver answers UDP DNS queries on localhost with whatever respond
-// returns; a nil answer drops the query.
-func fakeNameserver(t *testing.T, respond func(q dnsmessage.Message) []byte) (addr string, queries *atomic.Int32) {
-	t.Helper()
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+// step is how a scripted name server treats one query.
+type step func(t *testing.T, ctx context.Context, q dnsmessage.Message, timeout time.Duration) ([]byte, error)
+
+// answers replies at once with an authoritative answer holding values.
+func answers(mutate func(*dnsmessage.Message), values ...string) step {
+	return func(t *testing.T, _ context.Context, q dnsmessage.Message, _ time.Duration) ([]byte, error) {
+		return txtAnswer(t, q, mutate, values...), nil
 	}
-	t.Cleanup(func() { _ = pc.Close() })
-	queries = &atomic.Int32{}
-	go func() {
-		buf := make([]byte, 2048)
-		for {
-			n, from, err := pc.ReadFrom(buf)
-			if err != nil {
-				return
-			}
+}
+
+// silent lets the query run into its own timeout.
+func silent(_ *testing.T, _ context.Context, _ dnsmessage.Message, timeout time.Duration) ([]byte, error) {
+	time.Sleep(timeout)
+	return nil, os.ErrDeadlineExceeded
+}
+
+// cutOff keeps the query open until the total deadline, and then fails it with
+// the same "i/o timeout" a real socket reports.
+func cutOff(_ *testing.T, ctx context.Context, _ dnsmessage.Message, _ time.Duration) ([]byte, error) {
+	<-ctx.Done()
+	return nil, os.ErrDeadlineExceeded
+}
+
+// scripted is a checker whose name servers follow scripts instead of a network;
+// the last step of a script repeats. Run it in a synctest bubble, where the
+// intervals pass in virtual time. asked counts the queries per server.
+func scripted(t *testing.T, scripts map[string][]step, servers ...string) (c *AuthoritativeDNS, asked map[string]int) {
+	t.Helper()
+	asked = map[string]int{}
+	return &AuthoritativeDNS{
+		Servers:      servers,
+		PollInterval: 5 * time.Second,
+		QueryTimeout: 3 * time.Second,
+		// Off the poll grid, so the deadline never coincides with a poll.
+		Timeout: 61 * time.Second,
+		exchange: func(ctx context.Context, server string, wire []byte, timeout time.Duration) ([]byte, error) {
 			var q dnsmessage.Message
-			if err := q.Unpack(buf[:n]); err != nil || len(q.Questions) == 0 {
-				continue
+			if err := q.Unpack(wire); err != nil {
+				t.Errorf("query does not unpack: %v", err)
+				return nil, err
 			}
-			queries.Add(1)
-			if wire := respond(q); wire != nil {
-				_, _ = pc.WriteTo(wire, from)
+			if q.Header.RecursionDesired {
+				t.Error("query asked for recursion")
 			}
-		}
-	}()
-	return pc.LocalAddr().String(), queries
+			if got := q.Questions[0].Name.String(); got != "_acme-challenge.wohlben.eu." {
+				t.Errorf("qname = %s", got)
+			}
+			script := scripts[server]
+			n := asked[server]
+			asked[server]++
+			return script[min(n, len(script)-1)](t, ctx, q, timeout)
+		},
+	}, asked
 }
 
 // txtAnswer packs an authoritative answer to q, tweaked by mutate.
@@ -66,15 +92,6 @@ func txtAnswer(t *testing.T, q dnsmessage.Message, mutate func(*dnsmessage.Messa
 	return wire
 }
 
-func checker(servers ...string) *AuthoritativeDNS {
-	return &AuthoritativeDNS{
-		Servers:      servers,
-		PollInterval: 10 * time.Millisecond,
-		QueryTimeout: 200 * time.Millisecond,
-		Timeout:      time.Second,
-	}
-}
-
 func TestNewAuthoritativeDNSDefaults(t *testing.T) {
 	a := NewAuthoritativeDNS(0)
 	if a.Timeout != 10*time.Minute || a.PollInterval != 5*time.Second || a.QueryTimeout != 3*time.Second {
@@ -89,113 +106,151 @@ func TestNewAuthoritativeDNSDefaults(t *testing.T) {
 }
 
 func TestAuthoritativeDNSWaitsUntilEveryServerAnswers(t *testing.T) {
-	var asked atomic.Int32
-	// The first server answers right away (next to a stale value); the second
-	// shows the value only from its third query on, as one TXT record split into
-	// two strings and next to a record of another type that must be skipped.
-	first, _ := fakeNameserver(t, func(q dnsmessage.Message) []byte {
-		return txtAnswer(t, q, nil, "stale", "digest")
-	})
-	second, _ := fakeNameserver(t, func(q dnsmessage.Message) []byte {
-		if q.Header.RecursionDesired {
-			t.Error("query asked for recursion")
-		}
-		if got := q.Questions[0].Name.String(); got != "_acme-challenge.wohlben.eu." {
-			t.Errorf("qname = %s", got)
-		}
-		if asked.Add(1) < 3 {
-			return txtAnswer(t, q, nil, "stale")
-		}
-		return txtAnswer(t, q, func(m *dnsmessage.Message) {
+	synctest.Test(t, func(t *testing.T) {
+		// The first server answers right away (next to a stale value); the second
+		// shows the value only from its third query on, as one TXT record split into
+		// two strings and next to a record of another type that must be skipped.
+		split := func(m *dnsmessage.Message) {
+			name := m.Questions[0].Name
 			m.Answers = []dnsmessage.Resource{
 				{
-					Header: dnsmessage.ResourceHeader{Name: q.Questions[0].Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60},
+					Header: dnsmessage.ResourceHeader{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60},
 					Body:   &dnsmessage.AResource{A: [4]byte{127, 0, 0, 1}},
 				},
 				{
-					Header: dnsmessage.ResourceHeader{Name: q.Questions[0].Name, Type: dnsmessage.TypeTXT, Class: dnsmessage.ClassINET, TTL: 60},
+					Header: dnsmessage.ResourceHeader{Name: name, Type: dnsmessage.TypeTXT, Class: dnsmessage.ClassINET, TTL: 60},
 					Body:   &dnsmessage.TXTResource{TXT: []string{"dige", "st"}},
 				},
 			}
-		})
+		}
+		c, asked := scripted(t, map[string][]step{
+			"ns1:53": {answers(nil, "stale", "digest")},
+			"ns2:53": {answers(nil, "stale"), answers(nil, "stale"), answers(split)},
+		}, "ns1:53", "ns2:53")
+		if err := c.Wait(context.Background(), " _acme-challenge.wohlben.eu. ", "digest"); err != nil {
+			t.Fatalf("Wait: %v", err)
+		}
+		if asked["ns2:53"] != 3 {
+			t.Fatalf("second server asked %d times, want it polled until visible on the third", asked["ns2:53"])
+		}
 	})
-
-	if err := checker(first, second).Wait(context.Background(), " _acme-challenge.wohlben.eu. ", "digest"); err != nil {
-		t.Fatalf("Wait: %v", err)
-	}
-	if asked.Load() < 3 {
-		t.Fatalf("second server asked %d times, want it polled until visible", asked.Load())
-	}
 }
 
 func TestAuthoritativeDNSDefaultsForUnsetIntervals(t *testing.T) {
-	srv, _ := fakeNameserver(t, func(q dnsmessage.Message) []byte { return txtAnswer(t, q, nil, "digest") })
-	a := &AuthoritativeDNS{Servers: []string{srv}, Timeout: time.Second}
-	if err := a.Wait(context.Background(), "_acme-challenge.wohlben.eu", "digest"); err != nil {
-		t.Fatalf("Wait with zero PollInterval/QueryTimeout: %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		c, _ := scripted(t, map[string][]step{"ns1:53": {silent, answers(nil, "digest")}}, "ns1:53")
+		c.PollInterval, c.QueryTimeout = 0, 0
+		start := time.Now()
+		if err := c.Wait(context.Background(), "_acme-challenge.wohlben.eu", "digest"); err != nil {
+			t.Fatalf("Wait with zero PollInterval/QueryTimeout: %v", err)
+		}
+		if got := time.Since(start); got != 8*time.Second {
+			t.Fatalf("one silent query and one poll took %v, want 3s + 5s", got)
+		}
+	})
 }
 
 func TestAuthoritativeDNSTimesOut(t *testing.T) {
+	const (
+		prefix  = "dns propagation timed out for _acme-challenge.wohlben.eu: context deadline exceeded "
+		stale   = "TXT _acme-challenge.wohlben.eu. not yet visible"
+		visible = "TXT _acme-challenge.wohlben.eu. was visible"
+	)
+	other := answers(nil, "other")
+	digest := answers(nil, "digest")
+	nxdomain := answers(func(m *dnsmessage.Message) { m.Header.RCode = dnsmessage.RCodeNameError })
+	wrongID := answers(func(m *dnsmessage.Message) { m.Header.ID++ }, "digest")
+	malformed := func(*testing.T, context.Context, dnsmessage.Message, time.Duration) ([]byte, error) {
+		return []byte{0x01, 0x02, 0x03}, nil
+	}
+	unpackErr := new(dnsmessage.Message).Unpack([]byte{0x01, 0x02, 0x03})
+	refused := func(*testing.T, context.Context, dnsmessage.Message, time.Duration) ([]byte, error) {
+		return nil, errors.New("connection refused")
+	}
+
 	cases := []struct {
-		label   string
-		respond func(t *testing.T, q dnsmessage.Message) []byte
-		want    string
+		label    string
+		ns1, ns2 []step // ns2 is configured only when it has steps
+		want     string
 	}{
-		{"value never visible", func(t *testing.T, q dnsmessage.Message) []byte { return txtAnswer(t, q, nil, "other") }, "not yet visible"},
-		{"NXDOMAIN", func(t *testing.T, q dnsmessage.Message) []byte {
-			return txtAnswer(t, q, func(m *dnsmessage.Message) { m.Header.RCode = dnsmessage.RCodeNameError })
-		}, "dns rcode"},
-		{"mismatched transaction id", func(t *testing.T, q dnsmessage.Message) []byte {
-			return txtAnswer(t, q, func(m *dnsmessage.Message) { m.Header.ID++ }, "digest")
-		}, "mismatched dns transaction id"},
-		{"malformed answer", func(*testing.T, dnsmessage.Message) []byte { return []byte{0x01, 0x02, 0x03} }, "dns propagation timed out"},
-		{"no answer at all", func(*testing.T, dnsmessage.Message) []byte { return nil }, "timeout"},
+		{"value never visible", []step{other}, nil, "(ns1:53: " + stale + ")"},
+		{"NXDOMAIN", []step{nxdomain}, nil, "(ns1:53: dns rcode RCodeNameError)"},
+		{"mismatched transaction id", []step{wrongID}, nil, "(ns1:53: mismatched dns transaction id)"},
+		{"malformed answer", []step{malformed}, nil, "(ns1:53: malformed dns answer: " + unpackErr.Error() + ")"},
+		// 61s hold 8 rounds of 3s query + 5s poll; the last poll is cut short.
+		{"no answer at all", []step{silent}, nil, "(ns1:53: no answer to 8 queries: i/o timeout)"},
+
+		{"value never visible, last query cut off", []step{other, other, cutOff}, nil, "(ns1:53: " + stale + ")"},
+		{"NXDOMAIN, last query cut off", []step{nxdomain, nxdomain, cutOff}, nil, "(ns1:53: dns rcode RCodeNameError)"},
+		{"mismatched transaction id, last query cut off", []step{wrongID, wrongID, cutOff}, nil, "(ns1:53: mismatched dns transaction id)"},
+		{"malformed answer, last query cut off", []step{malformed, malformed, cutOff}, nil, "(ns1:53: malformed dns answer: " + unpackErr.Error() + ")"},
+		{"no answer at all, last query cut off", []step{silent, silent, cutOff}, nil, "(ns1:53: no answer to 2 queries: i/o timeout)"},
+		{"the only query cut off", []step{cutOff}, nil, "(ns1:53: query cut off before an answer: i/o timeout)"},
+
+		{"silent after an answer", []step{other, silent, silent, cutOff}, nil, "(ns1:53: " + stale + ", then no answer to 2 queries: i/o timeout)"},
+		{"refused after an answer", []step{wrongID, refused, cutOff}, nil, "(ns1:53: mismatched dns transaction id, then no answer to 1 query: connection refused)"},
+		{"a newer answer replaces the older and the silence between", []step{wrongID, silent, other, cutOff}, nil, "(ns1:53: " + stale + ")"},
+
+		{"cut off at a server that had the value", []step{digest, digest, cutOff}, []step{other}, "(ns2:53: " + stale + ")"},
+		{"second server cut off", []step{digest}, []step{nxdomain, cutOff}, "(ns2:53: dns rcode RCodeNameError)"},
+		{"second server never answers", []step{digest}, []step{silent, silent, cutOff}, "(ns2:53: no answer to 2 queries: i/o timeout)"},
+		{"both servers held it up", []step{digest, silent, cutOff}, []step{wrongID}, "(ns1:53: " + visible + ", then no answer to 1 query: i/o timeout; ns2:53: mismatched dns transaction id)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.label, func(t *testing.T) {
-			srv, queries := fakeNameserver(t, func(q dnsmessage.Message) []byte { return tc.respond(t, q) })
-			c := checker(srv)
-			c.Timeout = 300 * time.Millisecond
-			c.QueryTimeout = 50 * time.Millisecond
-			start := time.Now()
-			err := c.Wait(context.Background(), "_acme-challenge.wohlben.eu", "digest")
-			if err == nil {
-				t.Fatal("Wait succeeded")
-			}
-			for _, want := range []string{"dns propagation timed out for _acme-challenge.wohlben.eu", tc.want, srv} {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("err = %v, want %q", err, want)
+			synctest.Test(t, func(t *testing.T) {
+				servers := []string{"ns1:53"}
+				if tc.ns2 != nil {
+					servers = append(servers, "ns2:53")
 				}
-			}
-			if !errors.Is(err, context.DeadlineExceeded) {
-				t.Errorf("err does not wrap the deadline: %v", err)
-			}
-			if time.Since(start) > 5*time.Second {
-				t.Errorf("Wait overran its timeout")
-			}
-			if queries.Load() < 2 {
-				t.Errorf("server queried %d times, want polling", queries.Load())
-			}
+				c, _ := scripted(t, map[string][]step{"ns1:53": tc.ns1, "ns2:53": tc.ns2}, servers...)
+				start := time.Now()
+				err := c.Wait(context.Background(), "_acme-challenge.wohlben.eu", "digest")
+				if err == nil {
+					t.Fatal("Wait succeeded")
+				}
+				if got, want := err.Error(), prefix+tc.want; got != want {
+					t.Errorf("err  = %s\nwant = %s", got, want)
+				}
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("err does not wrap the deadline: %v", err)
+				}
+				if got := time.Since(start); got != c.Timeout {
+					t.Errorf("Wait took %v, want its timeout %v", got, c.Timeout)
+				}
+			})
 		})
+	}
+}
+
+// pastDeadline is a context whose deadline has passed while its timer has not
+// fired yet, the moment in which a dial already fails with "i/o timeout".
+type pastDeadline struct{ context.Context }
+
+func (pastDeadline) Deadline() (time.Time, bool) { return time.Now().Add(-time.Nanosecond), true }
+
+func TestExpiredLooksAtTheClock(t *testing.T) {
+	if !expired(pastDeadline{context.Background()}) {
+		t.Error("a passed deadline is not seen before the context's timer fires")
+	}
+	if expired(context.Background()) {
+		t.Error("a context without a deadline is expired")
 	}
 }
 
 func TestAuthoritativeDNSStopsOnTheFirstFailingServer(t *testing.T) {
-	var secondAsked atomic.Int32
-	first, _ := fakeNameserver(t, func(q dnsmessage.Message) []byte { return txtAnswer(t, q, nil, "other") })
-	second, _ := fakeNameserver(t, func(q dnsmessage.Message) []byte {
-		secondAsked.Add(1)
-		return txtAnswer(t, q, nil, "digest")
+	synctest.Test(t, func(t *testing.T) {
+		c, asked := scripted(t, map[string][]step{
+			"ns1:53": {answers(nil, "other")},
+			"ns2:53": {answers(nil, "digest")},
+		}, "ns1:53", "ns2:53")
+		if err := c.Wait(context.Background(), "_acme-challenge.wohlben.eu", "digest"); err == nil || !strings.Contains(err.Error(), "ns1:53") {
+			t.Fatalf("err = %v", err)
+		}
+		if asked["ns1:53"] < 2 || asked["ns2:53"] != 0 {
+			t.Fatalf("asked = %v, want the first polled and the second left alone", asked)
+		}
 	})
-	c := checker(first, second)
-	c.Timeout = 100 * time.Millisecond
-	if err := c.Wait(context.Background(), "_acme-challenge.wohlben.eu", "digest"); err == nil || !strings.Contains(err.Error(), first) {
-		t.Fatalf("err = %v", err)
-	}
-	if secondAsked.Load() != 0 {
-		t.Fatalf("second server asked %d times while the first lagged", secondAsked.Load())
-	}
 }
 
 func TestAuthoritativeDNSQueryErrors(t *testing.T) {
@@ -211,24 +266,42 @@ func TestAuthoritativeDNSQueryErrors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.label, func(t *testing.T) {
-			c := checker(tc.server)
-			c.Timeout = 50 * time.Millisecond
-			err := c.Wait(context.Background(), tc.fqdn, "digest")
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("err = %v, want %q", err, tc.want)
-			}
+			// The real exchange, but every case fails before a packet is sent.
+			synctest.Test(t, func(t *testing.T) {
+				c := NewAuthoritativeDNS(12 * time.Second)
+				c.Servers = []string{tc.server}
+				err := c.Wait(context.Background(), tc.fqdn, "digest")
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("err = %v, want %q", err, tc.want)
+				}
+			})
 		})
 	}
 }
 
 func TestAuthoritativeDNSHonoursTheCallersContext(t *testing.T) {
-	srv, _ := fakeNameserver(t, func(q dnsmessage.Message) []byte { return txtAnswer(t, q, nil, "other") })
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	c := checker(srv)
-	c.Timeout = time.Minute
-	err := c.Wait(ctx, "_acme-challenge.wohlben.eu", "digest")
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("err = %v, want context.Canceled", err)
+	synctest.Test(t, func(t *testing.T) {
+		c, _ := scripted(t, map[string][]step{"ns1:53": {answers(nil, "other")}}, "ns1:53")
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err := c.Wait(ctx, "_acme-challenge.wohlben.eu", "digest")
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+	})
+}
+
+// The one test of the real socket's timeout: nobody ever answers, so the result
+// is the same however slow the machine is.
+func TestExchangeUDPTimesOutOnASilentServer(t *testing.T) {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	_, err = exchangeUDP(context.Background(), pc.LocalAddr().String(), []byte("query"), 10*time.Millisecond)
+	var netErr net.Error
+	if !errors.As(err, &netErr) || !netErr.Timeout() {
+		t.Fatalf("err = %v, want a timeout", err)
 	}
 }

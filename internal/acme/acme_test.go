@@ -278,8 +278,9 @@ func TestAuthoritativeDNSPropagationUDP(t *testing.T) {
 	checker := &AuthoritativeDNS{
 		Servers:      []string{pc.LocalAddr().String()},
 		PollInterval: 50 * time.Millisecond,
-		QueryTimeout: time.Second,
-		Timeout:      2 * time.Second,
+		// Only guards against a hang: the server answers every query.
+		QueryTimeout: 10 * time.Second,
+		Timeout:      time.Minute,
 	}
 	if err := checker.Wait(context.Background(), "_acme-challenge.wohlben.eu", "expected-digest"); err != nil {
 		t.Fatalf("Wait: %v", err)
