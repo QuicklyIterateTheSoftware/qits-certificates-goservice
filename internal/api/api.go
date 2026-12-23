@@ -521,7 +521,7 @@ func (h Handler) getPublicCertificateStatus(w http.ResponseWriter, r *http.Reque
 	// The top-level fields are the wildcard's, as they were before own sets.
 	holders, err := h.PublicCerts.ListHoldersOfSet(r.Context(), publiccert.WildcardSet)
 	if err != nil {
-		h.Log.Error("list certificate holders failed", "err", err)
+		h.logFailure(r, "list certificate holders failed", err)
 		writeJSON(w, http.StatusInternalServerError, ErrorBody{Error: "failed to read holders"})
 		return
 	}
@@ -529,7 +529,7 @@ func (h Handler) getPublicCertificateStatus(w http.ResponseWriter, r *http.Reque
 	for _, set := range h.PublicCerts.OwnSets() {
 		setHolders, err := h.PublicCerts.ListHoldersOfSet(r.Context(), set.Name())
 		if err != nil {
-			h.Log.Error("list certificate holders failed", "set", set.Name(), "err", err)
+			h.logFailure(r, "list certificate holders failed", err, "set", set.Name())
 			writeJSON(w, http.StatusInternalServerError, ErrorBody{Error: "failed to read holders"})
 			return
 		}
@@ -623,7 +623,7 @@ func (h Handler) registerOwnCertificate(w http.ResponseWriter, r *http.Request) 
 
 	set, changed, err := h.PublicCerts.RegisterOwnSet(r.Context(), application, names)
 	if err != nil {
-		h.Log.Error("register own certificate set failed", "set", application, "err", err)
+		h.logFailure(r, "register own certificate set failed", err, "set", application)
 		writeJSON(w, http.StatusInternalServerError, ErrorBody{Error: "the own certificate set could not be stored"})
 		return
 	}
@@ -663,7 +663,7 @@ func (h Handler) deleteOwnCertificate(w http.ResponseWriter, r *http.Request) {
 	}
 	existed, err := h.PublicCerts.DeleteOwnSet(r.Context(), application)
 	if err != nil {
-		h.Log.Error("delete own certificate set failed", "set", application, "err", err)
+		h.logFailure(r, "delete own certificate set failed", err, "set", application)
 		writeJSON(w, http.StatusInternalServerError, ErrorBody{Error: "the own certificate set could not be dropped"})
 		return
 	}
@@ -673,6 +673,16 @@ func (h Handler) deleteOwnCertificate(w http.ResponseWriter, r *http.Request) {
 	}
 	h.auditOwn("DROPPED", principal, application, "-", reason)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// logFailure logs err, why r failed: at debug when r's own caller went away
+// and err is that cancellation, else at error (qits-4800).
+func (h Handler) logFailure(r *http.Request, msg string, err error, args ...any) {
+	level := slog.LevelError
+	if httpx.CallerGone(r, err) {
+		level = slog.LevelDebug
+	}
+	h.Log.Log(r.Context(), level, msg, append(args, "err", err)...)
 }
 
 func (h Handler) auditOwn(decision, principal, set, serial, reason string) {
