@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -183,10 +184,60 @@ func validOwnSetName(application string) error {
 	return nil
 }
 
+// WildcardTakenError refuses a wildcard that another application's own set
+// names (qits-5004): a certificate for it would let a second service answer for
+// every host of the first one.
+type WildcardTakenError struct {
+	Name        string
+	Application string
+}
+
+func (e *WildcardTakenError) Error() string {
+	return fmt.Sprintf("%s is in the own certificate set of %s", e.Name, e.Application)
+}
+
+func isWildcardName(name string) bool { return strings.HasPrefix(name, "*.") }
+
+// wildcardTaken returns a *WildcardTakenError when another application's
+// registered set names one of names' wildcards. q is nil without a database.
+// The caller holds ownMu.
+func (p *PublicCertificates) wildcardTaken(ctx context.Context, q *store.Queries, application string, names []string) error {
+	if !slices.ContainsFunc(names, isWildcardName) {
+		return nil
+	}
+	held := map[string][]string{}
+	for app, set := range p.own {
+		held[app] = set.Names()
+	}
+	if q != nil {
+		// The rows decide too: a set that failed to load at startup keeps its names.
+		rows, err := q.ListOwnSets(ctx)
+		if err != nil {
+			return fmt.Errorf("list own sets: %w", err)
+		}
+		for _, row := range rows {
+			held[row.Application] = append(held[row.Application], splitNames(row.Names)...)
+		}
+	}
+	delete(held, application)
+	for _, n := range names {
+		if !isWildcardName(n) {
+			continue
+		}
+		for app, theirs := range held {
+			if slices.Contains(theirs, n) {
+				return &WildcardTakenError{Name: n, Application: app}
+			}
+		}
+	}
+	return nil
+}
+
 // RegisterOwnSet upserts application's own set with names (already validated
 // and normalised, see acme.ValidateOwnNames). It reports whether the set is new
 // or its names changed; a changed set no longer serves a pair that does not
-// cover the new names.
+// cover the new names. A wildcard belongs to one application: naming another
+// set's is refused with *WildcardTakenError, and nothing changes.
 func (p *PublicCertificates) RegisterOwnSet(ctx context.Context, application string, names []string) (*CertSet, bool, error) {
 	if err := validOwnSetName(application); err != nil {
 		return nil, false, err
@@ -197,9 +248,16 @@ func (p *PublicCertificates) RegisterOwnSet(ctx context.Context, application str
 	p.ownMu.Lock()
 	defer p.ownMu.Unlock()
 
-	changed := true
+	var q *store.Queries
 	if p.pool != nil {
-		q := store.New(p.pool)
+		q = store.New(p.pool)
+	}
+	if err := p.wildcardTaken(ctx, q, application, names); err != nil {
+		return nil, false, err
+	}
+
+	changed := true
+	if q != nil {
 		row, err := q.GetOwnSet(ctx, application)
 		switch {
 		case err == nil:

@@ -1,6 +1,7 @@
 package acme
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -284,24 +285,64 @@ func (e *OwnNameError) Error() string {
 	return fmt.Sprintf("name refused: %s is %s", e.Name, e.Reason)
 }
 
+// ErrProjectsUnknown reports that a project wildcard could not be judged,
+// because the platform's projects could not be read. The name is not accepted.
+var ErrProjectsUnknown = errors.New("the platform's projects cannot be read")
+
+// ProjectWildcard returns the project label of name when it has the one wildcard
+// form an own set may name, *.<label>.<domain> (qits-5004). domain and name are
+// normalised already.
+func ProjectWildcard(domain, name string) (string, bool) {
+	rest, ok := strings.CutPrefix(name, "*.")
+	if !ok {
+		return "", false
+	}
+	label, ok := strings.CutSuffix(rest, "."+domain)
+	if !ok || !IsValidSlug(label) {
+		return "", false
+	}
+	return label, true
+}
+
 // ValidateOwnNames normalises an own set's names (lower case, no trailing dot,
-// duplicates dropped, order kept) and refuses the list unless every name is an
-// exact (no wildcard), valid DNS name equal to domain or under it, and there are
-// 1..MaxOwnNames of them.
-func ValidateOwnNames(domain string, raw []string) ([]string, error) {
+// duplicates dropped, order kept) and refuses the list unless every name is
+// either an exact, valid DNS name equal to domain or under it, or the wildcard
+// *.<project>.<domain> of a project projectExists knows, and there are
+// 1..MaxOwnNames of them. Any other wildcard is refused, and so is an exact name
+// beside a wildcard that covers it: Let's Encrypt refuses such an order.
+//
+// projectExists is asked only for a project wildcard. When it is nil or fails,
+// the list is refused with an error that wraps ErrProjectsUnknown.
+func ValidateOwnNames(domain string, raw []string, projectExists func(slug string) (bool, error)) ([]string, error) {
 	d, err := ValidateDomain(domain)
 	if err != nil {
 		return nil, err
 	}
 	seen := map[string]bool{}
-	var out []string
+	var out, wildcards []string
 	for _, r := range raw {
 		n := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(r), "."))
 		switch {
 		case n == "":
 			return nil, &OwnNameError{Name: r, Reason: "blank"}
 		case strings.Contains(n, "*"):
-			return nil, &OwnNameError{Name: r, Reason: "a wildcard; an own set names exact hosts"}
+			slug, ok := ProjectWildcard(d, n)
+			if !ok {
+				return nil, &OwnNameError{Name: r, Reason: "a wildcard; an own set names exact hosts or *.{project}." + d}
+			}
+			if projectExists == nil {
+				return nil, ErrProjectsUnknown
+			}
+			known, err := projectExists(slug)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %w", ErrProjectsUnknown, err)
+			}
+			if !known {
+				return nil, &OwnNameError{Name: r, Reason: "a wildcard for an unknown project"}
+			}
+			if !seen[n] {
+				wildcards = append(wildcards, n)
+			}
 		case !isValidDNSName(n):
 			return nil, &OwnNameError{Name: r, Reason: "not a valid DNS name"}
 		case n != d && !strings.HasSuffix(n, "."+d):
@@ -314,6 +355,11 @@ func ValidateOwnNames(domain string, raw []string) ([]string, error) {
 	}
 	if len(out) == 0 {
 		return nil, &OwnNameError{Reason: "an own certificate set needs at least one name"}
+	}
+	for _, n := range out {
+		if !strings.HasPrefix(n, "*.") && CoversHost(wildcards, n) {
+			return nil, &OwnNameError{Name: n, Reason: "covered by a wildcard in the same list"}
+		}
 	}
 	if len(out) > MaxOwnNames {
 		return nil, &OwnNameError{Reason: fmt.Sprintf("an own certificate set names at most %d hosts, not %d", MaxOwnNames, len(out))}

@@ -426,7 +426,7 @@ func TestOwnNameErrorMessage(t *testing.T) {
 	if got := (&OwnNameError{Reason: "too many"}).Error(); got != "too many" {
 		t.Errorf("whole list = %q", got)
 	}
-	if _, err := ValidateOwnNames("not a domain", []string{"a.wohlben.eu"}); err == nil {
+	if _, err := ValidateOwnNames("not a domain", []string{"a.wohlben.eu"}, nil); err == nil {
 		t.Error("invalid domain accepted")
 	}
 }

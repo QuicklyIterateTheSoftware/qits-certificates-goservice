@@ -236,7 +236,7 @@
           },
           "body": {
             "names": [
-              "*.qits.wohlben.eu"
+              "*.wohlben.eu"
             ]
           },
           "status": 400,

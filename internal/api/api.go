@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,6 +44,10 @@ type Handler struct {
 	// OwnRegistrars are the applications that may register and drop own
 	// certificate sets (QITS_CERTIFICATES_OWN_REGISTRARS).
 	OwnRegistrars []string
+	// ProjectExists answers whether the platform has a project of that slug: an
+	// own set may name *.<project>.<Domain> of one that exists (qits-5004). While
+	// it is nil or fails, such a name is refused.
+	ProjectExists func(ctx context.Context, slug string) (bool, error)
 	// OnOwnSetChanged is called when a PUT creates a set or changes its names,
 	// to request a (debounced) reconcile that orders for it.
 	OnOwnSetChanged func()
@@ -608,7 +613,20 @@ func (h Handler) registerOwnCertificate(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, ErrorBody{Error: "the request carries no names"})
 		return
 	}
-	names, err := acme.ValidateOwnNames(h.Domain, req.Names)
+	var projectExists func(string) (bool, error)
+	if h.ProjectExists != nil {
+		projectExists = func(slug string) (bool, error) { return h.ProjectExists(r.Context(), slug) }
+	}
+	names, err := acme.ValidateOwnNames(h.Domain, req.Names, projectExists)
+	if errors.Is(err, acme.ErrProjectsUnknown) {
+		// Unknown is not a yes: nothing is registered, and the deployer may ask again.
+		why := acme.ErrProjectsUnknown.Error()
+		h.logFailure(r, "own certificate set refused", err, "set", application)
+		h.auditOwn("REFUSED", principal, application, "-", why)
+		w.Header().Set("Retry-After", "5")
+		writeJSON(w, http.StatusServiceUnavailable, ErrorBody{Error: why})
+		return
+	}
 	if err != nil {
 		var refused *acme.OwnNameError
 		if errors.As(err, &refused) && refused.Name != "" {
@@ -622,6 +640,12 @@ func (h Handler) registerOwnCertificate(w http.ResponseWriter, r *http.Request) 
 	}
 
 	set, changed, err := h.PublicCerts.RegisterOwnSet(r.Context(), application, names)
+	var taken *publiccert.WildcardTakenError
+	if errors.As(err, &taken) {
+		h.auditOwn("REFUSED", principal, application, "-", "name refused: "+taken.Error())
+		writeJSON(w, http.StatusConflict, NameRefused{Error: "name refused: " + taken.Error(), Name: taken.Name})
+		return
+	}
 	if err != nil {
 		h.logFailure(r, "register own certificate set failed", err, "set", application)
 		writeJSON(w, http.StatusInternalServerError, ErrorBody{Error: "the own certificate set could not be stored"})

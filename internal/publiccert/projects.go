@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -45,6 +46,15 @@ func (s *ProjectStore) ListPresent(ctx context.Context) ([]acme.ProjectEntry, er
 		})
 	}
 	return out, nil
+}
+
+// Exists reports whether slug is a present project. An error means unknown, never no.
+func (s *ProjectStore) Exists(ctx context.Context, slug string) (bool, error) {
+	present, err := s.ListPresent(ctx)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(present, func(p acme.ProjectEntry) bool { return p.Slug == slug }), nil
 }
 
 // Apply updates certificates_project if (occurredAt, eventID) is newer than the

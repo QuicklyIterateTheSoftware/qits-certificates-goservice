@@ -84,9 +84,11 @@ components:
       properties:
         names:
           type: array
-          description: "The application's host names: exact (no wildcard), 1 to\
-            \ 10 valid DNS names, each the platform domain or under it. Normalised\
-            \ to lower case; duplicates are dropped."
+          description: "The application's host names, 1 to 10: exact, valid DNS\
+            \ names, each the platform domain or under it, or the wildcard *.<project>.<domain>\
+            \ of an existing project. Any other wildcard is refused, and so is an\
+            \ exact name that a wildcard of the list covers. Normalised to lower case;\
+            \ duplicates are dropped."
           items:
             type: string
     OwnSetStatusDto:
@@ -346,7 +348,8 @@ paths:
         "400":
           description: "The application is no application name or is qits-certificates,\
             \ the list is empty or longer than 10 ({\"error\":<reason>}), or a name\
-            \ is refused ({\"error\":\"name refused: <reason>\",\"name\":…})"
+            \ is refused ({\"error\":\"name refused: <reason>\",\"name\":…}), a wildcard\
+            \ for an unknown project included"
           content:
             application/json:
               schema:
@@ -371,9 +374,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorBody"
+        "409":
+          description: "A wildcard of the list is in another application's own set;\
+            \ nothing is registered"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NameRefused"
         "503":
           description: "The set is registered, but holds no pair and no temporary\
-            \ one can be made (no ACTIVE anchor)"
+            \ one can be made (no ACTIVE anchor); or a project wildcard is asked for\
+            \ and the platform's projects cannot be read (Retry-After; nothing is\
+            \ registered)"
           content:
             application/json:
               schema:

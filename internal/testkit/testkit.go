@@ -283,6 +283,7 @@ func Start(t testing.TB, opts Options) *Env {
 		Environment:   opts.Environment,
 		Domain:        opts.Domain,
 		OwnRegistrars: opts.OwnRegistrars,
+		ProjectExists: projects.Exists,
 		Validator:     validator,
 		Probes:        &probes,
 		Log:           log,

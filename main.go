@@ -278,6 +278,7 @@ func run(ctx context.Context) (err error) {
 		Domain:      cfg.Domain,
 		// Only the listed applications (the deployer) register and drop own sets.
 		OwnRegistrars:   cfg.OwnRegistrars,
+		ProjectExists:   projects.Exists,
 		OnOwnSetChanged: func() { mgr.RequestReconcile(ctx) },
 		Validator:       validator,
 		Probes:          &probes,

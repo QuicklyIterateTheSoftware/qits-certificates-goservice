@@ -488,10 +488,14 @@ type Manager struct {
 	log       *slog.Logger
 
 	reconcileMu sync.Mutex
-	debounceMu  sync.Mutex
-	pending     bool
-	timer       *time.Timer
-	running     bool
+	// wildcardHeld holds a project wildcard back from ACME until the given time,
+	// after an order that named it failed or was in vain. Guarded by reconcileMu.
+	wildcardHeld map[string]time.Time
+
+	debounceMu sync.Mutex
+	pending    bool
+	timer      *time.Timer
+	running    bool
 }
 
 // ManagerConfig holds configuration for Manager.
@@ -722,9 +726,42 @@ func (m *Manager) ownOrdersThisWeek(ctx context.Context) (int64, error) {
 	return store.New(m.pool).CountOwnSetOrdersSince(ctx, pgtype.Timestamptz{Time: since, Valid: true})
 }
 
+// wildcardOrderPause is how long a project wildcard is not ordered again after an
+// order that named it failed, or was placed for a set dropped meanwhile. Such an
+// order counts against Let's Encrypt's limits but not against the own-set budget, so without the pause a series of
+// name changes, or of drops and registrations, would order once per change.
+const wildcardOrderPause = time.Hour
+
+// wildcardPaused returns the latest time until which one of names is held back.
+func (m *Manager) wildcardPaused(names []string) (time.Time, bool) {
+	var until time.Time
+	for _, n := range names {
+		if t := m.wildcardHeld[n]; t.After(until) {
+			until = t
+		}
+	}
+	return until, until.After(m.now())
+}
+
+// pauseWildcards holds back every wildcard in names after such an order; exact
+// names are never held back.
+func (m *Manager) pauseWildcards(names []string) {
+	for _, n := range names {
+		if !isWildcardName(n) {
+			continue
+		}
+		if m.wildcardHeld == nil {
+			m.wildcardHeld = map[string]time.Time{}
+		}
+		m.wildcardHeld[n] = m.now().Add(wildcardOrderPause)
+	}
+}
+
 // reconcileOwnSets keeps each own set's temporary pair while it holds no Let's
 // Encrypt one, and orders for every set that is due under the same lease the
-// wildcard takes, within the weekly own-set budget.
+// wildcard takes, within the weekly own-set budget. A set is ordered for the
+// names it is registered with, and the projects are not asked again: a project
+// deleted since stops no renewal, of this set or of another.
 func (m *Manager) reconcileOwnSets(ctx context.Context) ReconcileOutcome {
 	sets := m.certs.OwnSets()
 	if m.temporary != nil {
@@ -788,19 +825,28 @@ func (m *Manager) reconcileOwnSets(ctx context.Context) ReconcileOutcome {
 			continue
 		}
 		names := set.Names()
+		if until, paused := m.wildcardPaused(names); paused {
+			m.log.Warn("own certificate set is not ordered: an order for its wildcard failed or was in vain less than an hour ago",
+				"set", set.Name(), "until", until.UTC().Format(time.RFC3339), "reason", reason)
+			continue
+		}
 		m.log.Info("ordering own certificate via ACME", "set", set.Name(), "mode", m.mode, "reason", reason, "names", strings.Join(names, ","))
 		if _, err := m.orders.Order(ctx, names, set.TrustedStore()); err != nil {
+			m.pauseWildcards(names)
 			m.log.Error("own certificate ACME order failed", "set", set.Name(), "mode", m.mode, "reason", reason, "err", err)
 			outcome = moreUrgent(outcome, OutcomeFailed)
 			continue
 		}
 		if set.Dropped() {
+			// Issued for nobody, and not recorded, so the budget does not count it.
+			m.pauseWildcards(names)
 			if m.certs.OwnSet(set.Name()) == nil {
 				_ = os.RemoveAll(set.Dir())
 			}
 			continue
 		}
 		if err := m.certs.ReloadSet(ctx, set, SourceOrdered); err != nil {
+			m.pauseWildcards(names)
 			m.log.Error("own certificate reload after ACME order failed", "set", set.Name(), "err", err)
 			outcome = moreUrgent(outcome, OutcomeFailed)
 			continue

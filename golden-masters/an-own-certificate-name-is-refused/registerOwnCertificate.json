@@ -1,4 +1,4 @@
 {
-  "error": "name refused: a wildcard; an own set names exact hosts",
-  "name": "*.qits.wohlben.eu"
+  "error": "name refused: a wildcard; an own set names exact hosts or *.{project}.wohlben.eu",
+  "name": "*.wohlben.eu"
 }
