@@ -5,21 +5,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"qits.wohlben.eu/qits-certificates-goservice/docs"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/acme"
+	"qits.wohlben.eu/qits-certificates-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/ca"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/publiccert"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/serials"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/tlsserver"
+	"qits.wohlben.eu/qits-integrations-golib/apicall"
 	"qits.wohlben.eu/qits-integrations-golib/apidocs"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/health"
@@ -73,7 +73,12 @@ func New(h Handler) http.Handler {
 // Register mounts every route: the API, the health probes and the OpenAPI
 // document. contracts.CheckOpenAPI holds docs/openapi.yml to them.
 func (h Handler) Register(mux Mux) {
-	h.registerAPI(mux)
+	apigen.RegisterAnchorsResource(mux, h, h.gate, h.failed)
+	apigen.RegisterLeavesResource(mux, h, h.gate, h.failed)
+	apigen.RegisterWorkloadCertificatesResource(mux, h, h.gate, h.failed)
+	apigen.RegisterPublicCertificateResource(mux, h, h.gate, h.failed)
+	apigen.RegisterOwnCertificatesResource(mux, h, h.gate, h.failed)
+	apigen.RegisterDefault(mux, document{apidocs.Handler(docs.OpenAPI)}, h.gate, h.failed)
 	if h.Probes != nil {
 		// Mount health under /certificates/q/health/*
 		sub := http.NewServeMux()
@@ -81,19 +86,84 @@ func (h Handler) Register(mux Mux) {
 		mux.Handle("/certificates/q/health/", http.StripPrefix("/certificates", sub))
 		mux.Handle("/certificates/q/health", http.StripPrefix("/certificates", sub))
 	}
-	mux.Handle("GET /certificates/q/openapi", apidocs.Handler(docs.OpenAPI))
 }
 
-// registerAPI mounts the routes below /certificates/api.
-func (h Handler) registerAPI(mux Mux) {
-	mux.Handle("GET /certificates/api/anchors", http.HandlerFunc(h.getAnchors))
-	mux.Handle("POST /certificates/api/anchors/rotate", h.requireRoles(http.HandlerFunc(h.rotateAnchors), auth.RoleAdmin))
-	mux.Handle("POST /certificates/api/leaves", http.HandlerFunc(h.issueLeaf))
-	mux.Handle("POST /certificates/api/workload-certificates", http.HandlerFunc(h.issueWorkloadCertificate))
-	mux.Handle("GET /certificates/api/public-certificate", http.HandlerFunc(h.getPublicCertificate))
-	mux.Handle("GET /certificates/api/public-certificate/status", http.HandlerFunc(h.getPublicCertificateStatus))
-	mux.Handle("PUT /certificates/api/own-certificates/{application}", http.HandlerFunc(h.registerOwnCertificate))
-	mux.Handle("DELETE /certificates/api/own-certificates/{application}", http.HandlerFunc(h.deleteOwnCertificate))
+// document serves docs/openapi.yml.
+type document struct{ handler http.Handler }
+
+// Openapi is this service's OpenAPI document.
+func (d document) Openapi(w http.ResponseWriter, r *http.Request) { d.handler.ServeHTTP(w, r) }
+
+// gate is what comes before an operation. Rotating takes a role; every other operation asks who
+// calls (callerOf) and refuses it with a body and an audit line of its own.
+func (h Handler) gate(op apicall.Operation, next http.Handler) http.Handler {
+	switch op {
+	case apigen.OpGetAnchors, apigen.OpOpenapi:
+		return next // open, and behind the ingress gate
+	case apigen.OpRotateAnchors:
+		return h.requireRoles(asItWas(next), auth.RoleAdmin)
+	}
+	tlsOnly := op == apigen.OpGetPublicCertificate || op == apigen.OpRegisterOwnCertificate || op == apigen.OpDeleteOwnCertificate
+	next = asItWas(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Defense in depth: TLSOnly already enforces 404 before auth on plain 8080.
+		if tlsOnly && !tlsserver.IsTLS(r.Context()) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		claims, status, err := h.authenticateRequest(r)
+		if tlsOnly && err == nil {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, caller{claims, status, err})))
+	})
+}
+
+// caller is who calls, or why nobody can say: status is 401 or 503 then.
+type caller struct {
+	claims *auth.Claims
+	status int
+	err    error
+}
+
+type callerKey struct{}
+
+func callerOf(ctx context.Context) caller {
+	c, ok := ctx.Value(callerKey{}).(caller)
+	if !ok {
+		return caller{nil, http.StatusUnauthorized, errors.New("the gate asked for no caller")}
+	}
+	return c
+}
+
+// unavailable reports whether the identity provider could not say who calls.
+func (c caller) unavailable() bool { return c.err != nil && c.status == http.StatusServiceUnavailable }
+
+var (
+	noIdentity = apigen.ErrorBody{Error: "identity provider unavailable"}
+	noBearer   = apigen.ErrorBody{Error: "a bearer token is required"}
+	noTLS      = apigen.ErrorBody{Error: "not found"}
+)
+
+// failure is an error whose 500 says text; the log says message.
+type failure struct {
+	message, text string
+	err           error
+	args          []any
+}
+
+func (f *failure) Error() string { return f.message + ": " + f.err.Error() }
+
+func (f *failure) Unwrap() error { return f.err }
+
+// failed is the body of a 500.
+func (h Handler) failed(r *http.Request, err error) any {
+	var f *failure
+	if !errors.As(err, &f) {
+		f = &failure{message: "an answer could not be written", text: "json encoding failed", err: err}
+	}
+	h.logFailure(r.Context(), f.message, f.err, f.args...)
+	return apigen.ErrorBody{Error: f.text}
 }
 
 func (h Handler) requireRoles(next http.Handler, roles ...string) http.Handler {
@@ -130,7 +200,8 @@ func (h Handler) authenticateRequest(r *http.Request) (*auth.Claims, int, error)
 
 // --- GET /certificates/api/anchors -----------------------------------------------------------
 
-func (h Handler) getAnchors(w http.ResponseWriter, r *http.Request) {
+// GetAnchors is raw: the PEM bundle, or JSON.
+func (h Handler) GetAnchors(w http.ResponseWriter, r *http.Request) {
 	mediaType, ok := negotiateAnchorsMediaType(r.Header.Get("Accept"))
 	if !ok {
 		w.WriteHeader(http.StatusNotAcceptable)
@@ -141,7 +212,7 @@ func (h Handler) getAnchors(w http.ResponseWriter, r *http.Request) {
 	bundle := h.Anchors.Bundle()
 	if len(bundle.Anchors) == 0 {
 		if mediaType == "application/json" {
-			writeJSON(w, http.StatusServiceUnavailable, ErrorBody{Error: "no anchor is loaded"})
+			writeJSON(w, http.StatusServiceUnavailable, apigen.ErrorBody{Error: "no anchor is loaded"})
 		} else {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -159,11 +230,11 @@ func (h Handler) getAnchors(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if mediaType == "application/json" {
-		dtos := make([]AnchorDto, 0, len(bundle.Anchors))
+		dtos := make([]apigen.AnchorDto, 0, len(bundle.Anchors))
 		for _, a := range bundle.Anchors {
 			dtos = append(dtos, toAnchorDto(a))
 		}
-		writeJSON(w, http.StatusOK, AnchorsDto{
+		writeJSON(w, http.StatusOK, apigen.AnchorsDto{
 			Version: bundle.Version,
 			Anchors: dtos,
 		})
@@ -248,175 +319,140 @@ func etagMatches(header, version string) bool {
 
 // --- POST /certificates/api/anchors/rotate ---------------------------------------------------
 
-func (h Handler) rotateAnchors(w http.ResponseWriter, _ *http.Request) {
+// RotateAnchors starts a rotation.
+func (h Handler) RotateAnchors(context.Context, apigen.RotateAnchorsCall) (none apigen.RotateAnchorsAnswer, _ error) {
 	created, err := h.Anchors.Rotate()
-	if err != nil {
-		var pending *ca.PendingAnchorExistsError
-		if errors.As(err, &pending) {
-			writeJSON(w, http.StatusConflict, ErrorBody{
-				Error:    pending.Error(),
-				AnchorID: pending.AnchorID,
-			})
-			return
-		}
-		h.Log.Error("rotate anchors failed", "err", err)
-		writeJSON(w, http.StatusInternalServerError, ErrorBody{Error: "the anchor store failed"})
-		return
+	var pending *ca.PendingAnchorExistsError
+	if errors.As(err, &pending) {
+		return apigen.RotateAnchors409(apigen.ErrorBody{Error: pending.Error(), AnchorID: pending.AnchorID}), nil
 	}
-	writeJSON(w, http.StatusCreated, toAnchorDto(created))
+	if err != nil {
+		return none, &failure{message: "rotate anchors failed", text: anchorStoreFailed, err: err}
+	}
+	return apigen.RotateAnchors201(toAnchorDto(created)), nil
 }
+
+const anchorStoreFailed = "the anchor store failed"
+
+// maxRequestBody bounds a request's JSON.
+const maxRequestBody = 1 << 20
 
 // --- POST /certificates/api/leaves -----------------------------------------------------------
 
-func (h Handler) issueLeaf(w http.ResponseWriter, r *http.Request) {
-	claims, status, err := h.authenticateRequest(r)
-	if err != nil {
-		if status == http.StatusServiceUnavailable {
-			w.Header().Set("Retry-After", "5")
-			writeJSON(w, http.StatusServiceUnavailable, ErrorBody{Error: "identity provider unavailable"})
-			return
-		}
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		writeJSON(w, http.StatusUnauthorized, ErrorBody{Error: "a bearer token is required"})
-		return
+// IssueLeaf signs a leaf certificate for a CSR.
+func (h Handler) IssueLeaf(ctx context.Context, call apigen.IssueLeafCall) (none apigen.IssueLeafAnswer, _ error) {
+	caller := callerOf(ctx)
+	if caller.unavailable() {
+		return apigen.IssueLeaf503(noIdentity).With("Retry-After", "5"), nil
 	}
-	sub := claims.Subject
-	if !claims.HasRole(auth.RoleSystem) {
+	if caller.err != nil {
+		return apigen.IssueLeaf401(noBearer).With("WWW-Authenticate", "Bearer"), nil
+	}
+	sub := caller.claims.Subject
+	if !caller.claims.HasRole(auth.RoleSystem) {
 		h.Leaves.AuditRefused(sub, "not qits:system")
-		writeJSON(w, http.StatusForbidden, ErrorBody{Error: "not a leaf requester"})
-		return
+		return apigen.IssueLeaf403(apigen.ErrorBody{Error: "not a leaf requester"}), nil
 	}
 
-	var req LeafRequest
-	if err := decodeJSONBody(r, &req); err != nil {
-		h.Leaves.AuditRefused(sub, "the request carries no csr")
-		writeJSON(w, http.StatusBadRequest, ErrorBody{Error: "the request carries no csr"})
-		return
-	}
-
-	issued, err := h.Leaves.Issue(sub, req.CSR)
+	req, err := call.Body(maxRequestBody)
 	if err != nil {
-		var ref *ca.LeafRefusedError
-		if errors.As(err, &ref) {
-			switch ref.Kind {
-			case ca.RefusalForbidden:
-				writeJSON(w, http.StatusForbidden, ErrorBody{Error: ref.Reason})
-			case ca.RefusalCSR:
-				writeJSON(w, http.StatusBadRequest, ErrorBody{Error: ref.Reason})
-			case ca.RefusalName:
-				writeJSON(w, http.StatusBadRequest, NameRefused{Error: ref.Reason, Name: ref.Name})
-			case ca.RefusalNoAnchor:
-				writeJSON(w, http.StatusServiceUnavailable, ErrorBody{Error: ref.Reason})
-			default:
-				writeJSON(w, http.StatusInternalServerError, ErrorBody{Error: "the anchor store failed"})
-			}
-			return
-		}
-		h.Log.Error("issue leaf failed", "err", err)
-		writeJSON(w, http.StatusInternalServerError, ErrorBody{Error: "the anchor store failed"})
-		return
+		h.Leaves.AuditRefused(sub, "the request carries no csr")
+		return apigen.IssueLeaf400AsErrorBody(apigen.ErrorBody{Error: "the request carries no csr"}), nil
 	}
 
-	writeJSON(w, http.StatusCreated, LeafDto{
+	issued, err := h.Leaves.Issue(sub, req.Csr)
+	var ref *ca.LeafRefusedError
+	if errors.As(err, &ref) {
+		switch ref.Kind {
+		case ca.RefusalForbidden:
+			return apigen.IssueLeaf403(apigen.ErrorBody{Error: ref.Reason}), nil
+		case ca.RefusalCSR:
+			return apigen.IssueLeaf400AsErrorBody(apigen.ErrorBody{Error: ref.Reason}), nil
+		case ca.RefusalName:
+			return apigen.IssueLeaf400AsNameRefused(apigen.NameRefused{Error: ref.Reason, Name: ref.Name}), nil
+		case ca.RefusalNoAnchor:
+			return apigen.IssueLeaf503(apigen.ErrorBody{Error: ref.Reason}), nil
+		}
+	}
+	if err != nil {
+		return none, &failure{message: "issue leaf failed", text: anchorStoreFailed, err: err}
+	}
+	return apigen.IssueLeaf201(apigen.LeafDto{
 		Certificate: issued.Certificate,
 		Chain:       issued.Chain,
 		Serial:      issued.Serial,
-		NotAfter:    issued.NotAfter.UTC().Format(time.RFC3339),
+		NotAfter:    seconds(issued.NotAfter),
 		AnchorID:    issued.AnchorID,
-	})
+	}), nil
 }
 
 // --- POST /certificates/api/workload-certificates --------------------------------------------
 
-func (h Handler) issueWorkloadCertificate(w http.ResponseWriter, r *http.Request) {
-	claims, status, err := h.authenticateRequest(r)
-	if err != nil {
-		if status == http.StatusServiceUnavailable {
-			w.Header().Set("Retry-After", "5")
-			writeJSON(w, http.StatusServiceUnavailable, ErrorBody{Error: "identity provider unavailable"})
-			return
-		}
+// IssueWorkloadCertificate signs a client certificate for the caller's own principal.
+func (h Handler) IssueWorkloadCertificate(ctx context.Context, call apigen.IssueWorkloadCertificateCall) (none apigen.IssueWorkloadCertificateAnswer, _ error) {
+	caller := callerOf(ctx)
+	if caller.unavailable() {
+		return apigen.IssueWorkloadCertificate503(noIdentity).With("Retry-After", "5"), nil
+	}
+	if caller.err != nil {
 		h.Workloads.AuditNoBearer()
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		writeJSON(w, http.StatusUnauthorized, ErrorBody{Error: "a bearer token is required"})
-		return
+		return apigen.IssueWorkloadCertificate401(noBearer).With("WWW-Authenticate", "Bearer"), nil
 	}
 
-	var req WorkloadCertificateRequest
-	_ = decodeJSONBody(r, &req) // empty/malformed body leaves req.CSR == "" -> handled by Workloads.Issue
+	req, _ := call.Body(maxRequestBody) // empty/malformed body leaves req.Csr == "" -> handled by Workloads.Issue
 
-	tc := extractTokenClaims(claims)
-	issued, err := h.Workloads.Issue(tc, req.CSR)
-	if err != nil {
-		var ref *ca.LeafRefusedError
-		if errors.As(err, &ref) {
-			switch ref.Kind {
-			case ca.RefusalForbidden:
-				writeJSON(w, http.StatusForbidden, ErrorBody{Error: ref.Reason})
-			case ca.RefusalCSR:
-				writeJSON(w, http.StatusBadRequest, ErrorBody{Error: ref.Reason})
-			case ca.RefusalNoAnchor:
-				writeJSON(w, http.StatusServiceUnavailable, ErrorBody{Error: ref.Reason})
-			default:
-				writeJSON(w, http.StatusInternalServerError, ErrorBody{Error: "the anchor store failed"})
-			}
-			return
+	issued, err := h.Workloads.Issue(extractTokenClaims(caller.claims), req.Csr)
+	var ref *ca.LeafRefusedError
+	if errors.As(err, &ref) {
+		switch ref.Kind {
+		case ca.RefusalForbidden:
+			return apigen.IssueWorkloadCertificate403(apigen.ErrorBody{Error: ref.Reason}), nil
+		case ca.RefusalCSR:
+			return apigen.IssueWorkloadCertificate400(apigen.ErrorBody{Error: ref.Reason}), nil
+		case ca.RefusalNoAnchor:
+			return apigen.IssueWorkloadCertificate503(apigen.ErrorBody{Error: ref.Reason}), nil
 		}
-		h.Log.Error("issue workload certificate failed", "err", err)
-		writeJSON(w, http.StatusInternalServerError, ErrorBody{Error: "the anchor store failed"})
-		return
 	}
-
-	writeJSON(w, http.StatusCreated, WorkloadCertificateDto{
+	if err != nil {
+		return none, &failure{message: "issue workload certificate failed", text: anchorStoreFailed, err: err}
+	}
+	return apigen.IssueWorkloadCertificate201(apigen.WorkloadCertificateDto{
 		Certificate: issued.Certificate,
 		Chain:       issued.Chain,
 		Serial:      issued.Serial,
-		NotAfter:    issued.NotAfter.UTC().Format(time.RFC3339),
+		NotAfter:    seconds(issued.NotAfter),
 		AnchorID:    issued.AnchorID,
 		Principal:   issued.Principal,
-	})
+	}), nil
 }
 
 // --- GET /certificates/api/public-certificate ------------------------------------------------
 
-func (h Handler) getPublicCertificate(w http.ResponseWriter, r *http.Request) {
-	// Defense in depth: TLSOnly already enforces 404 before auth on plain 8080.
-	if !tlsserver.IsTLS(r.Context()) {
-		writeJSON(w, http.StatusNotFound, ErrorBody{Error: "not found"})
-		return
+// GetPublicCertificate hands an application its certificate with the key.
+func (h Handler) GetPublicCertificate(ctx context.Context, call apigen.GetPublicCertificateCall) (apigen.GetPublicCertificateAnswer, error) {
+	if !tlsserver.IsTLS(ctx) {
+		return apigen.GetPublicCertificate404(noTLS), nil
 	}
-
-	claims, status, err := h.authenticateRequest(r)
-	if err != nil {
-		if status == http.StatusServiceUnavailable {
-			w.Header().Set("Retry-After", "5")
-			writeJSON(w, http.StatusServiceUnavailable, ErrorBody{Error: "identity provider unavailable"})
-			return
-		}
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		writeJSON(w, http.StatusUnauthorized, ErrorBody{Error: "a bearer token is required"})
-		return
+	caller := callerOf(ctx)
+	if caller.unavailable() {
+		return apigen.GetPublicCertificate503(noIdentity).With("Retry-After", "5"), nil
 	}
-
-	w.Header().Set("Cache-Control", "no-store")
-
-	if !claims.HasRole(auth.RoleSystem) {
-		h.auditPublic("REFUSED", "-", "-", "-", "the certificate with its key needs qits:system")
-		writeJSON(w, http.StatusForbidden, ErrorBody{Error: "the certificate with its key needs qits:system"})
-		return
+	if caller.err != nil {
+		return apigen.GetPublicCertificate401(noBearer).With("WWW-Authenticate", "Bearer"), nil
 	}
-	tc := extractTokenClaims(claims)
-	principal, refusal := ca.WorkloadIssuanceRefusal(tc, h.Environment)
+	refuse := func(principal, reason string) (apigen.GetPublicCertificateAnswer, error) {
+		h.auditPublic("REFUSED", principal, "-", "-", reason)
+		return apigen.GetPublicCertificate403(apigen.ErrorBody{Error: reason}), nil
+	}
+	if !caller.claims.HasRole(auth.RoleSystem) {
+		return refuse("-", "the certificate with its key needs qits:system")
+	}
+	principal, refusal := ca.WorkloadIssuanceRefusal(extractTokenClaims(caller.claims), h.Environment)
 	if refusal != "" {
-		h.auditPublic("REFUSED", principal.String(), "-", "-", refusal)
-		writeJSON(w, http.StatusForbidden, ErrorBody{Error: refusal})
-		return
+		return refuse(principal.String(), refusal)
 	}
 	if principal.Kind != "application" {
-		reason := "only an application may hold the public certificate's key"
-		h.auditPublic("REFUSED", principal.String(), "-", "-", reason)
-		writeJSON(w, http.StatusForbidden, ErrorBody{Error: reason})
-		return
+		return refuse(principal.String(), "only an application may hold the public certificate's key")
 	}
 
 	// An application with an own set is served that set's pair, never the wildcard.
@@ -426,52 +462,50 @@ func (h Handler) getPublicCertificate(w http.ResponseWriter, r *http.Request) {
 	}
 	held := set.Current()
 	if held == nil && h.Temporary != nil {
-		held = h.Temporary.EnsureSet(r.Context(), set)
+		held = h.Temporary.EnsureSet(ctx, set)
 	}
 	if held == nil {
 		h.auditPublic("REFUSED", principal.String(), set.Name(), "-", "no certificate yet")
-		writeJSON(w, http.StatusServiceUnavailable, ErrorBody{Error: "no certificate yet"})
-		return
+		return apigen.GetPublicCertificate503(apigen.ErrorBody{Error: "no certificate yet"}), nil
 	}
 
 	principalStr := principal.String()
-	w.Header().Set("ETag", `"`+held.Serial+`"`)
+	etag := `"` + held.Serial + `"`
 
-	matchedCurrent, namedSerials := parseIfNoneMatchSerials(r.Header.Get("If-None-Match"), held.Serial, func(ser string) bool {
-		return h.PublicCerts.SerialExists(r.Context(), ser)
+	matchedCurrent, namedSerials := parseIfNoneMatchSerials(call.IfNoneMatch(), held.Serial, func(ser string) bool {
+		return h.PublicCerts.SerialExists(ctx, ser)
 	})
 
 	if matchedCurrent {
 		if len(namedSerials) == 1 && namedSerials[0] == held.Serial {
-			if err := h.PublicCerts.RecordHolderAcknowledgement(r.Context(), principalStr, held.Serial); err != nil {
+			if err := h.PublicCerts.RecordHolderAcknowledgement(ctx, principalStr, held.Serial); err != nil {
 				h.Log.Warn("record holder acknowledgement failed", "holder", principalStr, "err", err)
 			}
 		} else {
-			if err := h.PublicCerts.RecordHolderServed(r.Context(), principalStr, held.Serial); err != nil {
+			if err := h.PublicCerts.RecordHolderServed(ctx, principalStr, held.Serial); err != nil {
 				h.Log.Warn("record holder served failed", "holder", principalStr, "err", err)
 			}
 			for _, s := range namedSerials {
 				if s != held.Serial {
-					_ = h.PublicCerts.RecordHolderServed(r.Context(), principalStr, s)
+					_ = h.PublicCerts.RecordHolderServed(ctx, principalStr, s)
 				}
 			}
 		}
 		h.auditPublic("NOT_MODIFIED", principalStr, set.Name(), held.Serial, "")
-		w.WriteHeader(http.StatusNotModified)
-		return
+		return apigen.GetPublicCertificate304().With("ETag", etag), nil
 	}
 
-	if err := h.PublicCerts.RecordHolderServed(r.Context(), principalStr, held.Serial); err != nil {
+	if err := h.PublicCerts.RecordHolderServed(ctx, principalStr, held.Serial); err != nil {
 		h.Log.Warn("record holder served failed", "holder", principalStr, "err", err)
 	}
 	for _, s := range namedSerials {
 		if s != held.Serial {
-			_ = h.PublicCerts.RecordHolderServed(r.Context(), principalStr, s)
+			_ = h.PublicCerts.RecordHolderServed(ctx, principalStr, s)
 		}
 	}
 
 	h.auditPublic("SERVED", principalStr, set.Name(), held.Serial, "")
-	writeJSON(w, http.StatusOK, toPublicCertificateDto(held, set.Name()))
+	return apigen.GetPublicCertificate200(toPublicCertificateDto(held, set.Name())).With("ETag", etag), nil
 }
 
 func parseIfNoneMatchSerials(header, currentSerial string, exists func(string) bool) (matchedCurrent bool, named []string) {
@@ -510,79 +544,52 @@ func (h Handler) auditPublic(decision, principal, set, serial, reason string) {
 
 // --- GET /certificates/api/public-certificate/status -----------------------------------------
 
-func (h Handler) getPublicCertificateStatus(w http.ResponseWriter, r *http.Request) {
-	_, status, err := h.authenticateRequest(r)
-	if err != nil {
-		if status == http.StatusServiceUnavailable {
-			w.Header().Set("Retry-After", "5")
-			writeJSON(w, http.StatusServiceUnavailable, ErrorBody{Error: "identity provider unavailable"})
-			return
-		}
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		writeJSON(w, http.StatusUnauthorized, ErrorBody{Error: "a bearer token is required"})
-		return
+// GetPublicCertificateStatus is every set's names, dates and holders, never a key.
+func (h Handler) GetPublicCertificateStatus(ctx context.Context, _ apigen.GetPublicCertificateStatusCall) (none apigen.GetPublicCertificateStatusAnswer, _ error) {
+	caller := callerOf(ctx)
+	if caller.unavailable() {
+		return apigen.GetPublicCertificateStatus503(noIdentity).With("Retry-After", "5"), nil
+	}
+	if caller.err != nil {
+		return apigen.GetPublicCertificateStatus401(noBearer).With("WWW-Authenticate", "Bearer"), nil
 	}
 
 	// The top-level fields are the wildcard's, as they were before own sets.
-	holders, err := h.PublicCerts.ListHoldersOfSet(r.Context(), publiccert.WildcardSet)
+	holders, err := h.PublicCerts.ListHoldersOfSet(ctx, publiccert.WildcardSet)
 	if err != nil {
-		h.logFailure(r, "list certificate holders failed", err)
-		writeJSON(w, http.StatusInternalServerError, ErrorBody{Error: "failed to read holders"})
-		return
+		return none, &failure{message: "list certificate holders failed", text: "failed to read holders", err: err}
 	}
-	ownSets := []OwnSetStatusDto{}
+	ownSets := []apigen.OwnSetStatusDto{}
 	for _, set := range h.PublicCerts.OwnSets() {
-		setHolders, err := h.PublicCerts.ListHoldersOfSet(r.Context(), set.Name())
+		setHolders, err := h.PublicCerts.ListHoldersOfSet(ctx, set.Name())
 		if err != nil {
-			h.logFailure(r, "list certificate holders failed", err, "set", set.Name())
-			writeJSON(w, http.StatusInternalServerError, ErrorBody{Error: "failed to read holders"})
-			return
+			return none, &failure{message: "list certificate holders failed", text: "failed to read holders", err: err, args: []any{"set", set.Name()}}
 		}
 		ownSets = append(ownSets, toOwnSetStatusDto(set, setHolders))
 	}
-	writeJSON(w, http.StatusOK, toPublicCertificateStatusDto(h.PublicCerts.Current(), holders, ownSets))
+	return apigen.GetPublicCertificateStatus200(toPublicCertificateStatusDto(h.PublicCerts.Current(), holders, ownSets)), nil
 }
 
 // --- PUT/DELETE /certificates/api/own-certificates/{application} -----------------------------
 
-// ownRegistrar authenticates a request to the own-certificates routes: TLS only,
-// qits:system, and an application principal listed in OwnRegistrars. It has
-// answered the request when it returns false.
-func (h Handler) ownRegistrar(w http.ResponseWriter, r *http.Request, set string) (string, bool) {
-	// Defense in depth: TLSOnly already enforces 404 before auth on plain 8080.
-	if !tlsserver.IsTLS(r.Context()) {
-		writeJSON(w, http.StatusNotFound, ErrorBody{Error: "not found"})
-		return "", false
-	}
-	claims, status, err := h.authenticateRequest(r)
-	if err != nil {
-		if status == http.StatusServiceUnavailable {
-			w.Header().Set("Retry-After", "5")
-			writeJSON(w, http.StatusServiceUnavailable, ErrorBody{Error: "identity provider unavailable"})
-			return "", false
-		}
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		writeJSON(w, http.StatusUnauthorized, ErrorBody{Error: "a bearer token is required"})
-		return "", false
-	}
-	w.Header().Set("Cache-Control", "no-store")
-
-	refuse := func(principal, reason string) (string, bool) {
+// ownRegistrar is the principal of a caller that may register own certificate sets: qits:system,
+// and an application listed in OwnRegistrars; or why it may not.
+func (h Handler) ownRegistrar(claims *auth.Claims, set string) (principal, refusal string) {
+	refuse := func(principal, reason string) (string, string) {
 		h.auditOwn("REFUSED", principal, set, "-", reason)
-		writeJSON(w, http.StatusForbidden, ErrorBody{Error: reason})
-		return "", false
+		return "", reason
 	}
 	if !claims.HasRole(auth.RoleSystem) {
 		return refuse("-", "an own certificate set is registered with qits:system")
 	}
-	principal, refusal := ca.WorkloadIssuanceRefusal(extractTokenClaims(claims), h.Environment)
+	who, refusal := ca.WorkloadIssuanceRefusal(extractTokenClaims(claims), h.Environment)
 	if refusal != "" {
-		return refuse(principal.String(), refusal)
+		return refuse(who.String(), refusal)
 	}
-	if principal.Kind != "application" || !slices.Contains(h.OwnRegistrars, principal.Name) {
-		return refuse(principal.String(), "not an own certificate registrar")
+	if who.Kind != "application" || !slices.Contains(h.OwnRegistrars, who.Name) {
+		return refuse(who.String(), "not an own certificate registrar")
 	}
-	return principal.String(), true
+	return who.String(), ""
 }
 
 // ownSetNameRefusal says why application cannot name an own set, or "".
@@ -596,60 +603,62 @@ func ownSetNameRefusal(application string) string {
 	return ""
 }
 
-func (h Handler) registerOwnCertificate(w http.ResponseWriter, r *http.Request) {
-	application := r.PathValue("application")
-	principal, ok := h.ownRegistrar(w, r, application)
-	if !ok {
-		return
+// RegisterOwnCertificate registers an application's own certificate set, and hands over its pair.
+func (h Handler) RegisterOwnCertificate(ctx context.Context, call apigen.RegisterOwnCertificateCall) (none apigen.RegisterOwnCertificateAnswer, _ error) {
+	application := call.Application()
+	if !tlsserver.IsTLS(ctx) {
+		return apigen.RegisterOwnCertificate404(noTLS), nil
+	}
+	caller := callerOf(ctx)
+	if caller.unavailable() {
+		return apigen.RegisterOwnCertificate503(noIdentity).With("Retry-After", "5"), nil
+	}
+	if caller.err != nil {
+		return apigen.RegisterOwnCertificate401(noBearer).With("WWW-Authenticate", "Bearer"), nil
+	}
+	principal, refusal := h.ownRegistrar(caller.claims, application)
+	if refusal != "" {
+		return apigen.RegisterOwnCertificate403(apigen.ErrorBody{Error: refusal}), nil
 	}
 	if why := ownSetNameRefusal(application); why != "" {
 		h.auditOwn("REFUSED", principal, application, "-", why)
-		writeJSON(w, http.StatusBadRequest, ErrorBody{Error: why})
-		return
+		return apigen.RegisterOwnCertificate400AsErrorBody(apigen.ErrorBody{Error: why}), nil
 	}
-	var req OwnCertificateRequest
-	if err := decodeJSONBody(r, &req); err != nil {
+	req, err := call.Body(maxRequestBody)
+	if err != nil {
 		h.auditOwn("REFUSED", principal, application, "-", "the request carries no names")
-		writeJSON(w, http.StatusBadRequest, ErrorBody{Error: "the request carries no names"})
-		return
+		return apigen.RegisterOwnCertificate400AsErrorBody(apigen.ErrorBody{Error: "the request carries no names"}), nil
 	}
 	var projectExists func(string) (bool, error)
 	if h.ProjectExists != nil {
-		projectExists = func(slug string) (bool, error) { return h.ProjectExists(r.Context(), slug) }
+		projectExists = func(slug string) (bool, error) { return h.ProjectExists(ctx, slug) }
 	}
 	names, err := acme.ValidateOwnNames(h.Domain, req.Names, projectExists)
 	if errors.Is(err, acme.ErrProjectsUnknown) {
 		// Unknown is not a yes: nothing is registered, and the deployer may ask again.
 		why := acme.ErrProjectsUnknown.Error()
-		h.logFailure(r, "own certificate set refused", err, "set", application)
+		h.logFailure(ctx, "own certificate set refused", err, "set", application)
 		h.auditOwn("REFUSED", principal, application, "-", why)
-		w.Header().Set("Retry-After", "5")
-		writeJSON(w, http.StatusServiceUnavailable, ErrorBody{Error: why})
-		return
+		return apigen.RegisterOwnCertificate503(apigen.ErrorBody{Error: why}).With("Retry-After", "5"), nil
 	}
 	if err != nil {
 		var refused *acme.OwnNameError
 		if errors.As(err, &refused) && refused.Name != "" {
 			h.auditOwn("REFUSED", principal, application, "-", "name refused: "+refused.Name+" is "+refused.Reason)
-			writeJSON(w, http.StatusBadRequest, NameRefused{Error: "name refused: " + refused.Reason, Name: refused.Name})
-			return
+			return apigen.RegisterOwnCertificate400AsNameRefused(apigen.NameRefused{Error: "name refused: " + refused.Reason, Name: refused.Name}), nil
 		}
 		h.auditOwn("REFUSED", principal, application, "-", err.Error())
-		writeJSON(w, http.StatusBadRequest, ErrorBody{Error: err.Error()})
-		return
+		return apigen.RegisterOwnCertificate400AsErrorBody(apigen.ErrorBody{Error: err.Error()}), nil
 	}
 
-	set, changed, err := h.PublicCerts.RegisterOwnSet(r.Context(), application, names)
+	set, changed, err := h.PublicCerts.RegisterOwnSet(ctx, application, names)
 	var taken *publiccert.WildcardTakenError
 	if errors.As(err, &taken) {
 		h.auditOwn("REFUSED", principal, application, "-", "name refused: "+taken.Error())
-		writeJSON(w, http.StatusConflict, NameRefused{Error: "name refused: " + taken.Error(), Name: taken.Name})
-		return
+		return apigen.RegisterOwnCertificate409(apigen.NameRefused{Error: "name refused: " + taken.Error(), Name: taken.Name}), nil
 	}
 	if err != nil {
-		h.logFailure(r, "register own certificate set failed", err, "set", application)
-		writeJSON(w, http.StatusInternalServerError, ErrorBody{Error: "the own certificate set could not be stored"})
-		return
+		return none, &failure{message: "register own certificate set failed", text: "the own certificate set could not be stored", err: err, args: []any{"set", application}}
 	}
 	if changed && h.OnOwnSetChanged != nil {
 		h.OnOwnSetChanged()
@@ -657,56 +666,62 @@ func (h Handler) registerOwnCertificate(w http.ResponseWriter, r *http.Request) 
 
 	held := set.Current()
 	if held == nil && h.Temporary != nil {
-		held = h.Temporary.EnsureSet(r.Context(), set)
+		held = h.Temporary.EnsureSet(ctx, set)
 	}
 	if held == nil {
 		h.auditOwn("REGISTERED", principal, application, "-", "no certificate yet")
-		writeJSON(w, http.StatusServiceUnavailable, ErrorBody{Error: "no certificate yet"})
-		return
+		return apigen.RegisterOwnCertificate503(apigen.ErrorBody{Error: "no certificate yet"}), nil
 	}
 	// The deployer deploys this pair; recording it as the holder lets the
 	// CertificateExpiring passes tell it when a temporary pair is replaced.
-	if err := h.PublicCerts.RecordHolderAcknowledgement(r.Context(), "application:"+application, held.Serial); err != nil {
+	if err := h.PublicCerts.RecordHolderAcknowledgement(ctx, "application:"+application, held.Serial); err != nil {
 		h.Log.Warn("record own certificate holder failed", "set", application, "serial", held.Serial, "err", err)
 	}
 	h.auditOwn("REGISTERED", principal, application, held.Serial, "")
-	w.Header().Set("ETag", `"`+held.Serial+`"`)
-	writeJSON(w, http.StatusOK, toPublicCertificateDto(held, set.Name()))
+	return apigen.RegisterOwnCertificate200(toPublicCertificateDto(held, set.Name())).With("ETag", `"`+held.Serial+`"`), nil
 }
 
-func (h Handler) deleteOwnCertificate(w http.ResponseWriter, r *http.Request) {
-	application := r.PathValue("application")
-	principal, ok := h.ownRegistrar(w, r, application)
-	if !ok {
-		return
+// DeleteOwnCertificate drops an application's own certificate set.
+func (h Handler) DeleteOwnCertificate(ctx context.Context, call apigen.DeleteOwnCertificateCall) (none apigen.DeleteOwnCertificateAnswer, _ error) {
+	application := call.Application()
+	if !tlsserver.IsTLS(ctx) {
+		return apigen.DeleteOwnCertificate404(noTLS), nil
+	}
+	caller := callerOf(ctx)
+	if caller.unavailable() {
+		return apigen.DeleteOwnCertificate503(noIdentity).With("Retry-After", "5"), nil
+	}
+	if caller.err != nil {
+		return apigen.DeleteOwnCertificate401(noBearer).With("WWW-Authenticate", "Bearer"), nil
+	}
+	principal, refusal := h.ownRegistrar(caller.claims, application)
+	if refusal != "" {
+		return apigen.DeleteOwnCertificate403(apigen.ErrorBody{Error: refusal}), nil
 	}
 	if why := ownSetNameRefusal(application); why != "" {
 		h.auditOwn("REFUSED", principal, application, "-", why)
-		writeJSON(w, http.StatusBadRequest, ErrorBody{Error: why})
-		return
+		return apigen.DeleteOwnCertificate400(apigen.ErrorBody{Error: why}), nil
 	}
-	existed, err := h.PublicCerts.DeleteOwnSet(r.Context(), application)
+	existed, err := h.PublicCerts.DeleteOwnSet(ctx, application)
 	if err != nil {
-		h.logFailure(r, "delete own certificate set failed", err, "set", application)
-		writeJSON(w, http.StatusInternalServerError, ErrorBody{Error: "the own certificate set could not be dropped"})
-		return
+		return none, &failure{message: "delete own certificate set failed", text: "the own certificate set could not be dropped", err: err, args: []any{"set", application}}
 	}
 	reason := ""
 	if !existed {
 		reason = "no such set"
 	}
 	h.auditOwn("DROPPED", principal, application, "-", reason)
-	w.WriteHeader(http.StatusNoContent)
+	return apigen.DeleteOwnCertificate204(), nil
 }
 
-// logFailure logs err, why r failed: at debug when r's own caller went away
+// logFailure logs err, why a request failed: at debug when its own caller went away
 // and err is that cancellation, else at error (qits-4800).
-func (h Handler) logFailure(r *http.Request, msg string, err error, args ...any) {
+func (h Handler) logFailure(ctx context.Context, msg string, err error, args ...any) {
 	level := slog.LevelError
-	if httpx.CallerGone(r, err) {
+	if httpx.CallerGone((&http.Request{}).WithContext(ctx), err) {
 		level = slog.LevelDebug
 	}
-	h.Log.Log(r.Context(), level, msg, append(args, "err", err)...)
+	h.Log.Log(ctx, level, msg, append(args, "err", err)...)
 }
 
 func (h Handler) auditOwn(decision, principal, set, serial, reason string) {
@@ -716,15 +731,6 @@ func (h Handler) auditOwn(decision, principal, set, serial, reason string) {
 		msg += " reason=" + reason
 	}
 	h.Audit.Info(msg)
-}
-
-func decodeJSONBody(r *http.Request, dst any) error {
-	if r.Body == nil {
-		return io.EOF
-	}
-	defer r.Body.Close()
-	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
-	return dec.Decode(dst)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

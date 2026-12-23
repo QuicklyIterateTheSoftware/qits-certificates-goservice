@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-certificates-goservice/internal/api"
+	"qits.wohlben.eu/qits-certificates-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/testkit"
 )
 
@@ -34,14 +35,14 @@ func TestTheDeployerRegistersAProjectWildcardForOneApplication(t *testing.T) {
 	body := `{"names":["*.public.wohlben.eu"]}`
 
 	a := send(t, http.MethodPut, srv.TLSURL+ownPath+"qits-ingress", deployer, body)
-	var dto api.PublicCertificateDto
+	var dto apigen.PublicCertificateDto
 	a.decode(t, &dto)
 	if a.Status != http.StatusOK || dto.Set != "qits-ingress" || !slices.Equal(dto.Names, []string{publicWildcard}) || !strings.Contains(dto.Key, privateKeyMrk) {
 		t.Fatalf("PUT: %d %+v", a.Status, dto.Names)
 	}
 	// Repeating it (every deployment does) keeps the pair and asks for no order.
 	a = send(t, http.MethodPut, srv.TLSURL+ownPath+"qits-ingress", deployer, body)
-	var again api.PublicCertificateDto
+	var again apigen.PublicCertificateDto
 	a.decode(t, &again)
 	if a.Status != http.StatusOK || again.Serial != dto.Serial || reconciles != 1 {
 		t.Fatalf("PUT again: %d serial %s, want %s; %d reconciles, want 1", a.Status, again.Serial, dto.Serial, reconciles)
@@ -60,7 +61,7 @@ func TestTheDeployerRegistersAProjectWildcardForOneApplication(t *testing.T) {
 	for _, app := range []string{"qits-other", "qits-new"} {
 		env.AuditBuf.Reset()
 		a = send(t, http.MethodPut, srv.TLSURL+ownPath+app, deployer, `{"names":["other.qits.wohlben.eu","*.PUBLIC.wohlben.eu"]}`)
-		var refused api.NameRefused
+		var refused apigen.NameRefused
 		a.decode(t, &refused)
 		if a.Status != http.StatusConflict || refused.Name != publicWildcard || !strings.Contains(refused.Error, "qits-ingress") {
 			t.Fatalf("%s: %d %s, want 409", app, a.Status, a.Body)
@@ -111,7 +112,7 @@ func TestOwnCertificateRefusesEveryOtherWildcard(t *testing.T) {
 		"*.unknown.wohlben.eu", "*.gone.wohlben.eu",
 	} {
 		a := send(t, http.MethodPut, env.TLSURL+ownPath+"qits-ingress", deployer, `{"names":["*.public.wohlben.eu","`+name+`"]}`)
-		var refused api.NameRefused
+		var refused apigen.NameRefused
 		a.decode(t, &refused)
 		if a.Status != http.StatusBadRequest || refused.Name != name {
 			t.Errorf("%s: %d %s, want 400", name, a.Status, a.Body)
@@ -135,7 +136,7 @@ func TestAProjectWildcardIsRefusedWhileTheProjectsCannotBeRead(t *testing.T) {
 	broken := serveWith(t, env, nil)
 	for label, srv := range map[string]served{"no lookup": unwired, "no table": broken} {
 		a := send(t, http.MethodPut, srv.TLSURL+ownPath+"qits-ingress", deployer, `{"names":["*.public.wohlben.eu"]}`)
-		var body api.ErrorBody
+		var body apigen.ErrorBody
 		a.decode(t, &body)
 		if a.Status != http.StatusServiceUnavailable || body.Error != "the platform's projects cannot be read" || a.Header.Get("Retry-After") == "" {
 			t.Fatalf("%s: %d %s, want 503", label, a.Status, a.Body)

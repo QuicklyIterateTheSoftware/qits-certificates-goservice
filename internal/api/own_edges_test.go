@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"qits.wohlben.eu/qits-certificates-goservice/internal/api"
+	"qits.wohlben.eu/qits-certificates-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/testkit"
 )
 
@@ -17,7 +18,7 @@ func TestOwnCertificateRequestWithoutNamesIs400AndAudited(t *testing.T) {
 	for _, body := range []string{"", "names=x", `{"names":"public.qits.wohlben.eu"}`} {
 		env.AuditBuf.Reset()
 		a := send(t, http.MethodPut, env.TLSURL+ownPath+"qits-public", deployer, body)
-		var refused api.ErrorBody
+		var refused apigen.ErrorBody
 		a.decode(t, &refused)
 		if a.Status != http.StatusBadRequest || refused.Error != "the request carries no names" {
 			t.Fatalf("body %q: %d %s", body, a.Status, a.Body)
@@ -42,7 +43,7 @@ func TestOwnCertificateDeleteRefusesWhatIsNoApplication(t *testing.T) {
 		"Not_An_App":        "not an application name",
 	} {
 		a := send(t, http.MethodDelete, env.TLSURL+ownPath+app, deployer, "")
-		var body api.ErrorBody
+		var body apigen.ErrorBody
 		a.decode(t, &body)
 		if a.Status != http.StatusBadRequest || body.Error != why {
 			t.Fatalf("DELETE %s: %d %s, want 400 %q", app, a.Status, a.Body, why)
@@ -83,7 +84,7 @@ func TestOwnCertificateRegisteredWithoutAPairIs503(t *testing.T) {
 	env.StageAnchors(t)
 	env.ServePublicFixture(t)
 	a := send(t, http.MethodPut, env.TLSURL+ownPath+"qits-public", appBearer(t, env, "qits-deployments"), `{"names":["public.qits.wohlben.eu"]}`)
-	var body api.ErrorBody
+	var body apigen.ErrorBody
 	a.decode(t, &body)
 	if a.Status != http.StatusServiceUnavailable || body.Error != "no certificate yet" {
 		t.Fatalf("PUT without a pair: %d %s", a.Status, a.Body)
@@ -112,7 +113,7 @@ func TestOwnCertificateStoreFailureIs500(t *testing.T) {
 		{http.MethodDelete, "", "the own certificate set could not be dropped", "delete own certificate set failed"},
 	} {
 		a := send(t, tc.method, srv.TLSURL+ownPath+"qits-public", deployer, tc.body)
-		var body api.ErrorBody
+		var body apigen.ErrorBody
 		a.decode(t, &body)
 		if a.Status != http.StatusInternalServerError || body.Error != tc.error {
 			t.Fatalf("%s: %d %s", tc.method, a.Status, a.Body)
@@ -132,7 +133,7 @@ func TestOwnCertificateHolderRecordingFailureIsLoggedNotAnswered(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := send(t, http.MethodPut, srv.TLSURL+ownPath+"qits-public", appBearer(t, env, "qits-deployments"), `{"names":["public.qits.wohlben.eu"]}`)
-	var dto api.PublicCertificateDto
+	var dto apigen.PublicCertificateDto
 	a.decode(t, &dto)
 	if a.Status != http.StatusOK || dto.Set != "qits-public" || !strings.Contains(dto.Key, privateKeyMrk) {
 		t.Fatalf("PUT: %d %+v", a.Status, dto)

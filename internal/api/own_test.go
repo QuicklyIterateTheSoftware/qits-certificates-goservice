@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"qits.wohlben.eu/qits-certificates-goservice/internal/api"
+	"qits.wohlben.eu/qits-certificates-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 )
@@ -91,7 +91,7 @@ func TestOwnCertificateNamesAreValidated(t *testing.T) {
 	deployer := appBearer(t, env, "qits-deployments")
 
 	status, b := call(t, http.MethodPut, env.TLSURL+ownPath+"qits-public", deployer, `{"names":["public.qits.wohlben.eu","*.qits.wohlben.eu"]}`)
-	var refused api.NameRefused
+	var refused apigen.NameRefused
 	_ = json.Unmarshal(b, &refused)
 	if status != http.StatusBadRequest || refused.Name != "*.qits.wohlben.eu" || !strings.HasPrefix(refused.Error, "name refused") {
 		t.Fatalf("wildcard name: %d %s", status, b)
@@ -129,7 +129,7 @@ func TestOwnSetServedToItsApplicationAndDropped(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("PUT: %d %s", status, b)
 	}
-	var registered api.PublicCertificateDto
+	var registered apigen.PublicCertificateDto
 	_ = json.Unmarshal(b, &registered)
 	if registered.Set != "qits-public" || registered.Kind != "public" || !registered.Temporary ||
 		!slices.Equal(registered.Names, []string{"public.qits.wohlben.eu", "public.dev.qits.wohlben.eu"}) ||
@@ -149,7 +149,7 @@ func TestOwnSetServedToItsApplicationAndDropped(t *testing.T) {
 
 	// The same names again change nothing: the same pair.
 	status, b = call(t, http.MethodPut, env.TLSURL+ownPath+"qits-public", deployer, `{"names":["public.dev.qits.wohlben.eu","public.qits.wohlben.eu"]}`)
-	var again api.PublicCertificateDto
+	var again apigen.PublicCertificateDto
 	_ = json.Unmarshal(b, &again)
 	if status != http.StatusOK || again.Serial != registered.Serial {
 		t.Fatalf("PUT again: %d serial %s, want %s", status, again.Serial, registered.Serial)
@@ -157,7 +157,7 @@ func TestOwnSetServedToItsApplicationAndDropped(t *testing.T) {
 
 	// qits-public is served its own pair.
 	status, b = call(t, http.MethodGet, env.TLSURL+"/certificates/api/public-certificate", public, "")
-	var served api.PublicCertificateDto
+	var served apigen.PublicCertificateDto
 	_ = json.Unmarshal(b, &served)
 	if status != http.StatusOK || served.Set != "qits-public" || served.Serial != registered.Serial || served.Serial == wildcard.Serial {
 		t.Fatalf("own set holder served %d %+v", status, served)
@@ -169,7 +169,7 @@ func TestOwnSetServedToItsApplicationAndDropped(t *testing.T) {
 	}
 	// Another application keeps the wildcard.
 	status, b = call(t, http.MethodGet, env.TLSURL+"/certificates/api/public-certificate", appBearer(t, env, "qits-mirror"), "")
-	var other api.PublicCertificateDto
+	var other apigen.PublicCertificateDto
 	_ = json.Unmarshal(b, &other)
 	if status != http.StatusOK || other.Set != "wildcard" || other.Serial != wildcard.Serial {
 		t.Fatalf("other application served %d %+v", status, other)
@@ -177,7 +177,7 @@ func TestOwnSetServedToItsApplicationAndDropped(t *testing.T) {
 
 	// Names changed: a new temporary pair for exactly the new names.
 	status, b = call(t, http.MethodPut, env.TLSURL+ownPath+"qits-public", deployer, `{"names":["public.qits.wohlben.eu"]}`)
-	var changed api.PublicCertificateDto
+	var changed apigen.PublicCertificateDto
 	_ = json.Unmarshal(b, &changed)
 	if status != http.StatusOK || changed.Serial == registered.Serial || !slices.Equal(changed.Names, []string{"public.qits.wohlben.eu"}) {
 		t.Fatalf("PUT changed names: %d %+v", status, changed)
@@ -191,7 +191,7 @@ func TestOwnSetServedToItsApplicationAndDropped(t *testing.T) {
 	if status != http.StatusOK || strings.Contains(string(b), "PRIVATE KEY") {
 		t.Fatalf("status: %d", status)
 	}
-	var st api.PublicCertificateStatusDto
+	var st apigen.PublicCertificateStatusDto
 	_ = json.Unmarshal(b, &st)
 	if st.Serial == nil || *st.Serial != wildcard.Serial || len(st.Holders) != 1 || st.Holders[0].Holder != "application:qits-mirror" {
 		t.Fatalf("status top level: %+v", st)

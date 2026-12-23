@@ -282,3 +282,13 @@ func noKey(t *testing.T, what string, a answer) {
 		}
 	}
 }
+
+// instant is a time of an answer.
+func instant(t *testing.T, s string) time.Time {
+	t.Helper()
+	at, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return at
+}

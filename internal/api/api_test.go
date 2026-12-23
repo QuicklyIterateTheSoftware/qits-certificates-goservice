@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"qits.wohlben.eu/qits-certificates-goservice/internal/api"
+	"qits.wohlben.eu/qits-certificates-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 )
@@ -57,7 +57,7 @@ func TestPublicCertificateOnlyOnTLSPort(t *testing.T) {
 	}
 
 	// Subsequent request with matching If-None-Match (with colons/uppercase/leading zeros) returns 304 and records holder.
-	var dto api.PublicCertificateDto
+	var dto apigen.PublicCertificateDto
 	_ = json.Unmarshal(body, &dto)
 	req2, _ := http.NewRequest(http.MethodGet, env.TLSURL+"/certificates/api/public-certificate", nil)
 	req2.Header.Set("Authorization", "Bearer "+tok)
@@ -86,7 +86,7 @@ func TestPublicCertificateOnlyOnTLSPort(t *testing.T) {
 	if strings.Contains(string(body3), "PRIVATE KEY") {
 		t.Fatalf("PRIVATE KEY leaked on status endpoint")
 	}
-	var statusDto api.PublicCertificateStatusDto
+	var statusDto apigen.PublicCertificateStatusDto
 	_ = json.Unmarshal(body3, &statusDto)
 	if len(statusDto.Holders) != 1 || statusDto.Holders[0].Holder != "application:qits-edge" {
 		t.Fatalf("expected holder application:qits-edge, got %+v", statusDto.Holders)
@@ -157,7 +157,7 @@ func TestLeavesAndWorkloadsAuditAndNoPrivateKeyLeak(t *testing.T) {
 
 	// Non-system caller on /leaves gets 403 and writes audit line.
 	adminTok := env.Idp.Mint(t, []string{auth.RoleAdmin}, map[string]any{"sub": "operator"})
-	csrBody, _ := json.Marshal(api.LeafRequest{CSR: testkit.FixtureCSR(t, "two-names.csr.pem")})
+	csrBody, _ := json.Marshal(apigen.LeafRequest{Csr: testkit.FixtureCSR(t, "two-names.csr.pem")})
 	req, _ := http.NewRequest(http.MethodPost, env.PlainURL+"/certificates/api/leaves", bytes.NewReader(csrBody))
 	req.Header.Set("Authorization", "Bearer "+adminTok)
 	req.Header.Set("Content-Type", "application/json")

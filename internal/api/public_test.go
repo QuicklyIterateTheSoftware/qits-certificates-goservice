@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"qits.wohlben.eu/qits-certificates-goservice/internal/api"
+	"qits.wohlben.eu/qits-certificates-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 )
@@ -30,19 +30,19 @@ func fetch(t *testing.T, env *testkit.Env, bearer, ifNoneMatch string) answer {
 	return send(t, http.MethodGet, env.TLSURL+publicPath, bearer, "", "If-None-Match", ifNoneMatch)
 }
 
-func status(t *testing.T, env *testkit.Env) api.PublicCertificateStatusDto {
+func status(t *testing.T, env *testkit.Env) apigen.PublicCertificateStatusDto {
 	t.Helper()
 	a := send(t, http.MethodGet, env.PlainURL+statusPath, service(t, env, "qits-ci"), "")
 	if a.Status != http.StatusOK {
 		t.Fatalf("status: %d %s", a.Status, a.Body)
 	}
 	noKey(t, "status", a)
-	var dto api.PublicCertificateStatusDto
+	var dto apigen.PublicCertificateStatusDto
 	a.decode(t, &dto)
 	return dto
 }
 
-func holderSerials(st api.PublicCertificateStatusDto) []string {
+func holderSerials(st apigen.PublicCertificateStatusDto) []string {
 	var out []string
 	for _, h := range st.Holders {
 		out = append(out, h.Serial)
@@ -62,7 +62,7 @@ func TestPublicCertificateApplicationGetsTheKeyOnTheTLSPortAndIsRecordedAsAHolde
 	if a.Header.Get("ETag") != `"`+held.Serial+`"` || a.Header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("ETag %q Cache-Control %q", a.Header.Get("ETag"), a.Header.Get("Cache-Control"))
 	}
-	var dto api.PublicCertificateDto
+	var dto apigen.PublicCertificateDto
 	a.decode(t, &dto)
 	if dto.Serial != held.Serial || dto.Kind != "public" || dto.Set != "wildcard" || !slices.Equal(dto.Names, publicNames) ||
 		!strings.HasPrefix(dto.Key, "-----BEGIN PRIVATE KEY-----") || !strings.HasPrefix(dto.Chain, dto.Certificate) ||
@@ -93,7 +93,7 @@ func TestPublicCertificateApplicationGetsTheKeyOnTheTLSPortAndIsRecordedAsAHolde
 	var holders []string
 	for _, h := range st.Holders {
 		holders = append(holders, h.Holder)
-		if h.Serial != held.Serial || h.SeenAt == "" {
+		if h.Serial != held.Serial || h.SeenAt.IsZero() {
 			t.Fatalf("holder %+v", h)
 		}
 	}
@@ -205,7 +205,7 @@ func TestPublicCertificateRefusesEveryoneButAnApplication(t *testing.T) {
 		{"a foreign environment", bearer(t, env, []string{auth.RoleSystem, "clients/prod-qits-edge"}, map[string]any{"sub": "prod-qits-edge", "project": "*"}), "a name unfit for a certificate"},
 	} {
 		a := fetch(t, env, tc.bearer, "")
-		var body api.ErrorBody
+		var body apigen.ErrorBody
 		a.decode(t, &body)
 		if a.Status != http.StatusForbidden || body.Error != tc.error {
 			t.Fatalf("%s: %d %s, want 403 %q", tc.label, a.Status, a.Body, tc.error)
@@ -235,7 +235,7 @@ func TestPublicCertificateNoCertificateYetIs503(t *testing.T) {
 	env := publicEnv(t)
 	env.StageAnchors(t)
 	a := fetch(t, env, service(t, env, "qits-edge"), "")
-	var body api.ErrorBody
+	var body apigen.ErrorBody
 	a.decode(t, &body)
 	if a.Status != http.StatusServiceUnavailable || body.Error != "no certificate yet" {
 		t.Fatalf("none held: %d %s", a.Status, a.Body)
@@ -262,7 +262,7 @@ func TestPublicCertificateNoCertificateYetIs503(t *testing.T) {
 func TestPublicCertificateNoneHeldServesTheTemporaryOne(t *testing.T) {
 	env := publicEnv(t)
 	a := fetch(t, env, service(t, env, "qits-edge"), "")
-	var dto api.PublicCertificateDto
+	var dto apigen.PublicCertificateDto
 	a.decode(t, &dto)
 	if a.Status != http.StatusOK || !dto.Temporary || dto.Set != "wildcard" || !strings.Contains(dto.Key, privateKeyMrk) ||
 		!strings.Contains(dto.Issuer, "qits platform CA") {
@@ -282,7 +282,7 @@ func TestPublicCertificateStatusWhenTheHoldersCannotBeReadIs500(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := send(t, http.MethodGet, env.PlainURL+statusPath, service(t, env, "qits-ci"), "")
-	var body api.ErrorBody
+	var body apigen.ErrorBody
 	a.decode(t, &body)
 	if a.Status != http.StatusInternalServerError || body.Error != "failed to read holders" {
 		t.Fatalf("status without holders table: %d %s", a.Status, a.Body)

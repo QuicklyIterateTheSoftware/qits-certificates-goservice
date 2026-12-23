@@ -1,8 +1,6 @@
 package api
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"reflect"
@@ -11,88 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"qits.wohlben.eu/qits-certificates-goservice/docs"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/acme"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/ca"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/publiccert"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 )
-
-// openAPIProperties reads components.schemas.<name>.properties from docs/openapi.yml.
-func openAPIProperties(t *testing.T) map[string][]string {
-	t.Helper()
-	out := map[string][]string{}
-	var schema string
-	inSchemas, inProps := false, false
-	sc := bufio.NewScanner(bytes.NewReader(docs.OpenAPI))
-	for sc.Scan() {
-		line := sc.Text()
-		indent := len(line) - len(strings.TrimLeft(line, " "))
-		trimmed := strings.TrimSpace(line)
-		switch {
-		case trimmed == "":
-			continue
-		case indent == 2:
-			inSchemas = trimmed == "schemas:"
-			schema, inProps = "", false
-		case !inSchemas:
-		case indent <= 0:
-			inSchemas = false
-		case indent == 4 && strings.HasSuffix(trimmed, ":"):
-			schema, inProps = strings.TrimSuffix(trimmed, ":"), false
-		case indent == 6:
-			inProps = trimmed == "properties:"
-		case indent == 8 && inProps && strings.HasSuffix(trimmed, ":"):
-			out[schema] = append(out[schema], strings.TrimSuffix(trimmed, ":"))
-		}
-	}
-	if err := sc.Err(); err != nil {
-		t.Fatal(err)
-	}
-	return out
-}
-
-func jsonNames(typ reflect.Type) []string {
-	var names []string
-	for i := 0; i < typ.NumField(); i++ {
-		tag := typ.Field(i).Tag.Get("json")
-		name, _, _ := strings.Cut(tag, ",")
-		if name != "" && name != "-" {
-			names = append(names, name)
-		}
-	}
-	return names
-}
-
-// Every wire type serialises with exactly the property names its OpenAPI schema
-// declares: a renamed tag or a forgotten field breaks every consumer silently.
-// (The Go counterpart of the Java ApiWireReflectionTest, which guarded the
-// wire types' registration for the native binary.)
-func TestEveryWireTypeMatchesItsOpenAPISchema(t *testing.T) {
-	props := openAPIProperties(t)
-	wire := []any{
-		AnchorDto{}, AnchorsDto{}, ErrorBody{}, NameRefused{}, LeafRequest{}, LeafDto{},
-		WorkloadCertificateRequest{}, WorkloadCertificateDto{}, PublicCertificateDto{},
-		HolderDto{}, PublicCertificateStatusDto{}, OwnSetStatusDto{}, OwnCertificateRequest{},
-	}
-	if len(wire) < 8 {
-		t.Fatalf("the sweep found only %d wire types", len(wire))
-	}
-	for _, v := range wire {
-		typ := reflect.TypeOf(v)
-		want, ok := props[typ.Name()]
-		if !ok {
-			t.Fatalf("%s is on the wire and has no schema in docs/openapi.yml", typ.Name())
-		}
-		got := jsonNames(typ)
-		slices.Sort(got)
-		want = slices.Clone(want)
-		slices.Sort(want)
-		if !slices.Equal(got, want) {
-			t.Fatalf("%s serialises %v, the schema declares %v", typ.Name(), got, want)
-		}
-	}
-}
 
 func TestNegotiateAnchorsMediaType(t *testing.T) {
 	for _, tc := range []struct {
@@ -214,7 +135,7 @@ func TestWireConversionsNeverSerialiseNullLists(t *testing.T) {
 	pair := &acme.LoadedPair{Serial: "ff", NotBefore: at, NotAfter: at.Add(time.Hour), Issuer: "CN=x"}
 
 	dto := toPublicCertificateDto(pair, "wildcard")
-	if dto.Names == nil || len(dto.Names) != 0 || dto.NotAfter != "2026-11-25T13:00:00Z" {
+	if dto.Names == nil || len(dto.Names) != 0 || !dto.NotAfter.Equal(at.Add(time.Hour)) {
 		t.Fatalf("public dto %+v", dto)
 	}
 	st := toPublicCertificateStatusDto(pair, nil, nil)

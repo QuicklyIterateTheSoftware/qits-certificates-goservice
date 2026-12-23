@@ -1,10 +1,13 @@
-# Edit by hand. internal/contracts (TestOpenAPI, TestRoles) holds it to the code.
+# Edit by hand, then run openapigen (README.md): internal/apigen, the types and routes the
+# service is made of, is generated from it. Properties stand in the order they are sent,
+# and required says that a field is always there.
 ---
 openapi: 3.1.0
 components:
   schemas:
     AnchorDto:
       type: object
+      required: [id, status, subject, serial, notBefore, notAfter, sha256, activatesAt, retiresAt]
       properties:
         id:
           type: string
@@ -23,9 +26,11 @@ components:
         activatesAt:
           $ref: "#/components/schemas/Instant"
         retiresAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
     AnchorsDto:
       type: object
+      required: [version, anchors]
       properties:
         version:
           type: string
@@ -35,6 +40,7 @@ components:
             $ref: "#/components/schemas/AnchorDto"
     ErrorBody:
       type: object
+      required: [error]
       properties:
         error:
           type: string
@@ -42,6 +48,7 @@ components:
           type: string
     HolderDto:
       type: object
+      required: [holder, serial, seenAt]
       properties:
         holder:
           type: string
@@ -56,6 +63,7 @@ components:
       - 2022-03-10T16:15:50Z
     LeafDto:
       type: object
+      required: [certificate, chain, serial, notAfter, anchorId]
       properties:
         certificate:
           type: string
@@ -74,6 +82,7 @@ components:
           type: string
     NameRefused:
       type: object
+      required: [error, name]
       properties:
         error:
           type: string
@@ -93,12 +102,13 @@ components:
             type: string
     OwnSetStatusDto:
       type: object
+      required: [application, serial, names, notBefore, notAfter, temporary, staging, holders]
       properties:
         application:
           type: string
           description: The application the own set belongs to (the set's name)
         serial:
-          type: string
+          type: [string, "null"]
           description: "The serial the set serves, null while it holds none"
         names:
           type: array
@@ -106,19 +116,23 @@ components:
           items:
             type: string
         notBefore:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         notAfter:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         temporary:
-          type: boolean
+          type: [boolean, "null"]
         staging:
-          type: boolean
+          type: [boolean, "null"]
         holders:
           type: array
           items:
             $ref: "#/components/schemas/HolderDto"
     PublicCertificateDto:
       type: object
+      required: [kind, set, serial, names, notBefore, notAfter, issuer, staging, certificate,
+        chain, key, temporary]
       properties:
         kind:
           type: string
@@ -162,19 +176,22 @@ components:
             \ platform do not."
     PublicCertificateStatusDto:
       type: object
+      required: [serial, names, notBefore, notAfter, staging, mode, holders, temporary, ownSets]
       properties:
         serial:
-          type: string
+          type: [string, "null"]
         names:
-          type: array
+          type: [array, "null"]
           items:
             type: string
         notBefore:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         notAfter:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         staging:
-          type: boolean
+          type: [boolean, "null"]
         mode:
           type: string
         holders:
@@ -182,7 +199,7 @@ components:
           items:
             $ref: "#/components/schemas/HolderDto"
         temporary:
-          type: boolean
+          type: [boolean, "null"]
         ownSets:
           type: array
           description: "Every own certificate set; the fields above are the wildcard's"
@@ -190,6 +207,7 @@ components:
             $ref: "#/components/schemas/OwnSetStatusDto"
     WorkloadCertificateDto:
       type: object
+      required: [certificate, chain, serial, notAfter, anchorId, principal]
       properties:
         certificate:
           type: string
@@ -218,6 +236,7 @@ paths:
     get:
       summary: "The trust anchors: the PEM bundle, or JSON with Accept: application/json"
       operationId: getAnchors
+      x-qits-raw: "a PEM bundle or JSON, as Accept asks"
       x-qits-open: Trust pollers read the anchors before they have a token. They are public certificates.
       responses:
         "200":
@@ -240,6 +259,8 @@ paths:
                 $ref: "#/components/schemas/AnchorsDto"
         "304":
           description: If-None-Match names the current version
+        "406":
+          description: "Accept takes neither text/plain, application/x-pem-file nor application/json"
         "503":
           description: No anchor is loaded (the volume is unreadable)
           content:
@@ -313,7 +334,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorBody"
         "401":
-          description: Not Authorized
+          description: No bearer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
       tags:
       - Leaves Resource
       security:
@@ -433,6 +458,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorBody"
+        "503":
+          description: The identity provider cannot be reached (Retry-After)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
       tags:
       - Own Certificates Resource
       security:
@@ -511,6 +542,12 @@ paths:
                 $ref: "#/components/schemas/ErrorBody"
         "403":
           description: Not Allowed
+        "503":
+          description: The identity provider cannot be reached (Retry-After)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
       tags:
       - Public Certificate Resource
   /certificates/api/workload-certificates:
@@ -565,6 +602,7 @@ paths:
     get:
       summary: This document
       operationId: openapi
+      x-qits-raw: "the document itself, YAML or JSON"
       x-qits-any-caller: Any valid token or browser session opens it.
       responses:
         "200":

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"qits.wohlben.eu/qits-certificates-goservice/internal/api"
+	"qits.wohlben.eu/qits-certificates-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/serials"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
@@ -49,7 +49,7 @@ func TestWorkloadServiceBearerGetsACertificateNamingItsApplication(t *testing.T)
 		t.Fatalf("issue: %d %s", a.Status, a.Body)
 	}
 	noKey(t, "workload certificate", a)
-	var dto api.WorkloadCertificateDto
+	var dto apigen.WorkloadCertificateDto
 	a.decode(t, &dto)
 	c := certs(t, dto.Certificate)[0]
 	if err := c.CheckSignatureFrom(activeAnchor(t)); err != nil {
@@ -67,7 +67,7 @@ func TestWorkloadServiceBearerGetsACertificateNamingItsApplication(t *testing.T)
 	}
 	notAfter := testkit.StagedAt.Add(24 * time.Hour).Format(time.RFC3339)
 	serial := serials.Format(c.SerialNumber)
-	if dto.Principal != "application:qits-edge" || dto.AnchorID != testkit.ActiveFixtureID || dto.NotAfter != notAfter ||
+	if dto.Principal != "application:qits-edge" || dto.AnchorID != testkit.ActiveFixtureID || dto.NotAfter.Format(time.RFC3339) != notAfter ||
 		dto.Serial != serial || dto.Chain != dto.Certificate+fixtureAnchorPEM(t, testkit.ActiveFixtureID) {
 		t.Fatalf("dto %+v", dto)
 	}
@@ -83,7 +83,7 @@ func TestWorkloadAgentBearerGetsACertificateNamingTheAgentAndProject(t *testing.
 	env := workloadEnv(t)
 	agent := bearer(t, env, []string{"qits:agent"}, map[string]any{"sub": "tok-workspace-agent-x", "agent": workloadAgent, "project": workloadProject})
 	a := postWorkload(t, env, agent, csrFor(t, ecKey(t, elliptic.P256()), "evil.example.org"))
-	var dto api.WorkloadCertificateDto
+	var dto apigen.WorkloadCertificateDto
 	a.decode(t, &dto)
 	if a.Status != http.StatusCreated || dto.Principal != "agent:"+workloadAgent {
 		t.Fatalf("agent: %d %s", a.Status, a.Body)
@@ -101,7 +101,7 @@ func TestWorkloadProjectBearerGetsItsProject(t *testing.T) {
 	env := workloadEnv(t)
 	project := bearer(t, env, []string{"qits:agent"}, map[string]any{"sub": "tok-project-agent-qits-developer", "project": workloadProject})
 	a := postWorkload(t, env, project, testkit.FixtureCSR(t, "two-names.csr.pem"))
-	var dto api.WorkloadCertificateDto
+	var dto apigen.WorkloadCertificateDto
 	a.decode(t, &dto)
 	if a.Status != http.StatusCreated || dto.Principal != "project:"+workloadProject {
 		t.Fatalf("project: %d %s", a.Status, a.Body)
@@ -126,7 +126,7 @@ func TestWorkloadDoorRefusesWhatIsNoWorkload(t *testing.T) {
 	} {
 		env.AuditBuf.Reset()
 		a := postWorkload(t, env, tc.bearer, csr)
-		var body api.ErrorBody
+		var body apigen.ErrorBody
 		a.decode(t, &body)
 		if a.Status != http.StatusForbidden || body.Error != tc.error {
 			t.Fatalf("%s: %d %s, want 403 %q", tc.label, a.Status, a.Body, tc.error)
@@ -149,7 +149,7 @@ func TestWorkloadNoBearerIs401AndAudited(t *testing.T) {
 	for _, b := range []string{"", "Bearer garbage"} {
 		env.AuditBuf.Reset()
 		a := postWorkload(t, env, b, testkit.FixtureCSR(t, "two-names.csr.pem"))
-		var body api.ErrorBody
+		var body apigen.ErrorBody
 		a.decode(t, &body)
 		if a.Status != http.StatusUnauthorized || body.Error != "a bearer token is required" || a.Header.Get("WWW-Authenticate") != "Bearer" {
 			t.Fatalf("bearer %q: %d %s", b, a.Status, a.Body)
@@ -177,7 +177,7 @@ func TestWorkloadBadCSRIs400AndAudited(t *testing.T) {
 	} {
 		env.AuditBuf.Reset()
 		a := send(t, http.MethodPost, env.PlainURL+workloadPath, edge, tc.body)
-		var body api.ErrorBody
+		var body apigen.ErrorBody
 		a.decode(t, &body)
 		if a.Status != http.StatusBadRequest || body.Error != tc.error {
 			t.Fatalf("%s: %d %s, want 400 %q", tc.label, a.Status, a.Body, tc.error)
@@ -194,9 +194,9 @@ func TestWorkloadCertificateNeverOutlivesTheAnchor(t *testing.T) {
 	anchorNotAfter := activeAnchor(t).NotAfter.UTC()
 	env.Clock.Set(anchorNotAfter.Add(-3 * time.Hour))
 	a := postWorkload(t, env, service(t, env, "qits-edge"), testkit.FixtureCSR(t, "two-names.csr.pem"))
-	var dto api.WorkloadCertificateDto
+	var dto apigen.WorkloadCertificateDto
 	a.decode(t, &dto)
-	if a.Status != http.StatusCreated || dto.NotAfter != anchorNotAfter.Format(time.RFC3339) {
+	if a.Status != http.StatusCreated || dto.NotAfter.Format(time.RFC3339) != anchorNotAfter.Format(time.RFC3339) {
 		t.Fatalf("near the anchor's end: %d %s", a.Status, a.Body)
 	}
 }
@@ -205,7 +205,7 @@ func TestWorkloadWithoutAnActiveAnchorIs503(t *testing.T) {
 	env := workloadEnv(t)
 	env.StageAnchors(t)
 	a := postWorkload(t, env, service(t, env, "qits-edge"), testkit.FixtureCSR(t, "two-names.csr.pem"))
-	var body api.ErrorBody
+	var body apigen.ErrorBody
 	a.decode(t, &body)
 	if a.Status != http.StatusServiceUnavailable || body.Error != "no anchor is ACTIVE" {
 		t.Fatalf("no anchor: %d %s", a.Status, a.Body)
@@ -218,7 +218,7 @@ func TestWorkloadWithAnUnreadableAnchorKeyIs500(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := postWorkload(t, env, service(t, env, "qits-edge"), testkit.FixtureCSR(t, "two-names.csr.pem"))
-	var body api.ErrorBody
+	var body apigen.ErrorBody
 	a.decode(t, &body)
 	if a.Status != http.StatusInternalServerError || body.Error != "the anchor store failed" {
 		t.Fatalf("unreadable key: %d %s", a.Status, a.Body)

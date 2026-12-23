@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"qits.wohlben.eu/qits-certificates-goservice/internal/api"
+	"qits.wohlben.eu/qits-certificates-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/serials"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
@@ -40,7 +40,7 @@ func TestLeafIsSignedByTheActiveAnchor(t *testing.T) {
 		t.Fatalf("issue: %d %q %s", a.Status, a.Header.Get("Content-Type"), a.Body)
 	}
 	noKey(t, "issued leaf", a)
-	var dto api.LeafDto
+	var dto apigen.LeafDto
 	a.decode(t, &dto)
 	leaves := certs(t, dto.Certificate)
 	if len(leaves) != 1 {
@@ -73,7 +73,7 @@ func TestLeafIsSignedByTheActiveAnchor(t *testing.T) {
 		t.Fatal("chain is not the leaf followed by the ACTIVE anchor")
 	}
 	serial := serials.Format(leaf.SerialNumber)
-	if dto.Serial != serial || dto.NotAfter != "2026-12-02T12:00:00Z" || dto.AnchorID != testkit.ActiveFixtureID {
+	if dto.Serial != serial || dto.NotAfter.Format(time.RFC3339) != "2026-12-02T12:00:00Z" || dto.AnchorID != testkit.ActiveFixtureID {
 		t.Fatalf("dto %+v", dto)
 	}
 	want := "certificates decision=ISSUED requester=dev-qits-egress names=api.example.org,www.example.org serial=" +
@@ -101,7 +101,7 @@ func TestLeafForAnRSA2048KeyCarriesKeyEncipherment(t *testing.T) {
 	if a.Status != http.StatusCreated {
 		t.Fatalf("RSA 2048: %d %s", a.Status, a.Body)
 	}
-	var dto api.LeafDto
+	var dto apigen.LeafDto
 	a.decode(t, &dto)
 	leaf := certs(t, dto.Certificate)[0]
 	if leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 || leaf.KeyUsage&x509.KeyUsageKeyEncipherment == 0 {
@@ -116,9 +116,9 @@ func TestLeafNeverOutlivesTheAnchor(t *testing.T) {
 	env.Clock.Set(anchorNotAfter.Add(-48 * time.Hour))
 
 	a := asRequester(t, env, testkit.FixtureCSR(t, "two-names.csr.pem"))
-	var dto api.LeafDto
+	var dto apigen.LeafDto
 	a.decode(t, &dto)
-	if a.Status != http.StatusCreated || dto.NotAfter != anchorNotAfter.Format(time.RFC3339) {
+	if a.Status != http.StatusCreated || dto.NotAfter.Format(time.RFC3339) != anchorNotAfter.Format(time.RFC3339) {
 		t.Fatalf("near the anchor's end: %d notAfter %q, want %s", a.Status, dto.NotAfter, anchorNotAfter.Format(time.RFC3339))
 	}
 	if !certs(t, dto.Certificate)[0].NotAfter.Equal(anchorNotAfter) {
@@ -149,7 +149,7 @@ func TestLeafDoorRefusesTheWrongCaller(t *testing.T) {
 	} {
 		env.AuditBuf.Reset()
 		a := send(t, http.MethodPost, env.PlainURL+leavesPath, tc.bearer, csr)
-		var body api.ErrorBody
+		var body apigen.ErrorBody
 		a.decode(t, &body)
 		if a.Status != tc.status || body.Error != tc.error {
 			t.Fatalf("%s: %d %s, want %d %q", tc.label, a.Status, a.Body, tc.status, tc.error)
@@ -173,7 +173,7 @@ func TestLeafRefusedNameIs400NamingItAndAudited(t *testing.T) {
 	env := testkit.Start(t, testkit.Options{})
 	env.StageAnchors(t, testkit.ActiveFixtureID)
 	a := asRequester(t, env, testkit.FixtureCSR(t, "internal-name.csr.pem"))
-	var body api.NameRefused
+	var body apigen.NameRefused
 	a.decode(t, &body)
 	if a.Status != http.StatusBadRequest || body.Error != "name refused" || body.Name != "db.internal" {
 		t.Fatalf("refused name: %d %s", a.Status, a.Body)
@@ -194,7 +194,7 @@ func TestLeafEveryNameRuleRefusesAtTheDoor(t *testing.T) {
 	}
 	for _, name := range names {
 		a := asRequester(t, env, csrFor(t, key, "fine.example.org", name))
-		var body api.NameRefused
+		var body apigen.NameRefused
 		a.decode(t, &body)
 		if a.Status != http.StatusBadRequest || body.Error != "name refused" || body.Name != name {
 			t.Fatalf("%s: %d %s", name, a.Status, a.Body)
@@ -245,7 +245,7 @@ func TestLeafWithoutAnActiveAnchorIs503(t *testing.T) {
 	env := testkit.Start(t, testkit.Options{})
 	env.StageAnchors(t)
 	a := asRequester(t, env, testkit.FixtureCSR(t, "two-names.csr.pem"))
-	var body api.ErrorBody
+	var body apigen.ErrorBody
 	a.decode(t, &body)
 	if a.Status != http.StatusServiceUnavailable || body.Error != "no anchor is ACTIVE" {
 		t.Fatalf("no anchor: %d %s", a.Status, a.Body)
@@ -265,7 +265,7 @@ func TestLeafWithAnUnreadableAnchorKeyIs500(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := asRequester(t, env, testkit.FixtureCSR(t, "two-names.csr.pem"))
-	var body api.ErrorBody
+	var body apigen.ErrorBody
 	a.decode(t, &body)
 	if a.Status != http.StatusInternalServerError || body.Error != "the anchor store failed" {
 		t.Fatalf("unreadable key: %d %s", a.Status, a.Body)

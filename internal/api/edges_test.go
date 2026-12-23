@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-certificates-goservice/internal/api"
+	"qits.wohlben.eu/qits-certificates-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/tlsserver"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
@@ -80,7 +81,7 @@ func TestEveryAuthenticatedDoorIs503WhileTheIdpIsUnreachable(t *testing.T) {
 		{http.MethodDelete, ownPath + "qits-public", ""},
 	} {
 		a := send(t, tc.method, srv.TLSURL+tc.path, tok, tc.body)
-		var body api.ErrorBody
+		var body apigen.ErrorBody
 		a.decode(t, &body)
 		if a.Status != http.StatusServiceUnavailable || body.Error != "identity provider unavailable" || a.Header.Get("Retry-After") != "5" {
 			t.Fatalf("%s %s: %d %q Retry-After %q", tc.method, tc.path, a.Status, a.Body, a.Header.Get("Retry-After"))
@@ -156,7 +157,7 @@ func TestKeyDoorsAnswer404WithoutTheTLSMark(t *testing.T) {
 		{http.MethodDelete, ownPath + "qits-public", deployer, ""},
 	} {
 		a := send(t, tc.method, srv.URL+tc.path, tc.bearer, tc.body)
-		var body api.ErrorBody
+		var body apigen.ErrorBody
 		a.decode(t, &body)
 		if a.Status != http.StatusNotFound || body.Error != "not found" {
 			t.Fatalf("%s %s: %d %s", tc.method, tc.path, a.Status, a.Body)

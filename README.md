@@ -36,6 +36,7 @@ Go implementation of the QITS platform certificate authority, leaf/workload cert
 
 ```bash
 sqlc generate
+go run qits.wohlben.eu/qits-integrations-golib/openapigen generate   # after a change in docs/openapi.yml
 go vet ./...
 CGO_LDFLAGS="-L$HOME/.cache/pact-ffi" LD_LIBRARY_PATH="$HOME/.cache/pact-ffi" go test -race ./...
 ```

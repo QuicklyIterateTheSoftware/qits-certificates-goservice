@@ -1,0 +1,7 @@
+# The routes that are no operation of docs/openapi.yml. openapigen check refuses any other
+# route registered by hand (qits-4859).
+exceptions:
+  - route: /certificates/q/health/
+    reason: the subtree of the health probes
+  - route: /certificates/q/health
+    reason: all health probes in one answer

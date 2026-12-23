@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"qits.wohlben.eu/qits-certificates-goservice/internal/api"
+	"qits.wohlben.eu/qits-certificates-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/ca"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/serials"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/testkit"
@@ -66,20 +66,20 @@ func TestAnchorsJSONListsEachAnchorWithTheBundleVersion(t *testing.T) {
 	if a.Header.Get("ETag") != `"`+bundleVersion(bundle)+`"` {
 		t.Fatalf("ETag %q", a.Header.Get("ETag"))
 	}
-	var dto api.AnchorsDto
+	var dto apigen.AnchorsDto
 	a.decode(t, &dto)
 	if dto.Version != bundleVersion(bundle) || len(dto.Anchors) != 2 {
 		t.Fatalf("version %q, %d anchors", dto.Version, len(dto.Anchors))
 	}
-	want := api.AnchorDto{
+	want := apigen.AnchorDto{
 		ID:          testkit.ActiveFixtureID,
 		Status:      "ACTIVE",
 		Subject:     "CN=qits platform CA dev 2026-11, O=qits",
 		Serial:      serials.Format(active.SerialNumber),
-		NotBefore:   "2026-10-31T23:55:00Z",
-		NotAfter:    "2031-11-01T00:00:00Z",
-		SHA256:      ca.CertSHA256(active),
-		ActivatesAt: "2026-11-01T00:00:00Z",
+		NotBefore:   instant(t, "2026-10-31T23:55:00Z"),
+		NotAfter:    instant(t, "2031-11-01T00:00:00Z"),
+		Sha256:      ca.CertSHA256(active),
+		ActivatesAt: instant(t, "2026-11-01T00:00:00Z"),
 	}
 	if dto.Anchors[0] != want {
 		t.Fatalf("anchors[0] = %+v\nwant %+v", dto.Anchors[0], want)
@@ -87,7 +87,7 @@ func TestAnchorsJSONListsEachAnchorWithTheBundleVersion(t *testing.T) {
 	if m := a.json(t)["anchors"].([]any)[0].(map[string]any); m["retiresAt"] != nil {
 		t.Fatalf("retiresAt must be null, got %v", m["retiresAt"])
 	}
-	if p := dto.Anchors[1]; p.ID != testkit.PendingFixtureID || p.Status != "PENDING" || p.ActivatesAt != "2026-12-20T00:00:00Z" {
+	if p := dto.Anchors[1]; p.ID != testkit.PendingFixtureID || p.Status != "PENDING" || p.ActivatesAt.Format(time.RFC3339) != "2026-12-20T00:00:00Z" {
 		t.Fatalf("anchors[1] = %+v", p)
 	}
 }
@@ -111,10 +111,10 @@ func TestAnchorsBundleFollowsEveryState(t *testing.T) {
 	if got := get(); got != pendingPEM+activePEM {
 		t.Fatal("ACTIVE + RETIRING: the bundle is not the new ACTIVE then the RETIRING one")
 	}
-	var dto api.AnchorsDto
+	var dto apigen.AnchorsDto
 	send(t, http.MethodGet, env.PlainURL+anchorsPath, "", "", "Accept", "application/json").decode(t, &dto)
 	if dto.Anchors[0].ID != testkit.PendingFixtureID || dto.Anchors[0].Status != "ACTIVE" ||
-		dto.Anchors[1].Status != "RETIRING" || dto.Anchors[1].RetiresAt == nil || *dto.Anchors[1].RetiresAt != "2026-12-28T00:00:00Z" {
+		dto.Anchors[1].Status != "RETIRING" || dto.Anchors[1].RetiresAt == nil || dto.Anchors[1].RetiresAt.Format(time.RFC3339) != "2026-12-28T00:00:00Z" {
 		t.Fatalf("after activation: %+v", dto.Anchors)
 	}
 
@@ -201,16 +201,16 @@ func TestRotateMakesAPendingAnchorOnceAndOnlyForAnAdmin(t *testing.T) {
 	if a.Status != http.StatusCreated || !strings.HasPrefix(a.Header.Get("Content-Type"), "application/json") {
 		t.Fatalf("admin rotate: %d %s", a.Status, a.Body)
 	}
-	var created api.AnchorDto
+	var created apigen.AnchorDto
 	a.decode(t, &created)
 	if created.Status != "PENDING" || created.Subject != "CN=qits platform CA dev 2026-11, O=qits" ||
-		created.ActivatesAt != "2026-12-25T12:00:00Z" || created.RetiresAt != nil || created.ID == "" {
+		created.ActivatesAt.Format(time.RFC3339) != "2026-12-25T12:00:00Z" || created.RetiresAt != nil || created.ID == "" {
 		t.Fatalf("created anchor: %+v", created)
 	}
 	noKey(t, "rotate", a)
 
 	again := send(t, http.MethodPost, env.PlainURL+rotatePath, admin, "")
-	var conflict api.ErrorBody
+	var conflict apigen.ErrorBody
 	again.decode(t, &conflict)
 	if again.Status != http.StatusConflict || conflict.Error != "an anchor is already PENDING" || conflict.AnchorID != created.ID {
 		t.Fatalf("second rotate: %d %+v", again.Status, conflict)
@@ -237,7 +237,7 @@ func TestRotateOnABrokenVolumeIs500(t *testing.T) {
 	t.Cleanup(func() { _ = os.Remove(dir); _ = os.Rename(aside, dir) })
 
 	a := send(t, http.MethodPost, env.PlainURL+rotatePath, subject(t, env, "operator", auth.RoleAdmin), "")
-	var body api.ErrorBody
+	var body apigen.ErrorBody
 	a.decode(t, &body)
 	if a.Status != http.StatusInternalServerError || body.Error != "the anchor store failed" {
 		t.Fatalf("rotate on a broken volume: %d %s", a.Status, a.Body)
@@ -255,7 +255,7 @@ func TestNoAnchorIsServiceUnavailable(t *testing.T) {
 		t.Fatalf("no anchor, PEM: %d %q %q", a.Status, a.Header.Get("Content-Type"), a.Body)
 	}
 	j := send(t, http.MethodGet, env.PlainURL+anchorsPath, "", "", "Accept", "application/json")
-	var body api.ErrorBody
+	var body apigen.ErrorBody
 	j.decode(t, &body)
 	if j.Status != http.StatusServiceUnavailable || body.Error != "no anchor is loaded" {
 		t.Fatalf("no anchor, JSON: %d %s", j.Status, j.Body)

@@ -4,155 +4,45 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-certificates-goservice/internal/acme"
+	"qits.wohlben.eu/qits-certificates-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/ca"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/publiccert"
 )
 
-// AnchorDto matches docs/openapi.yml#/components/schemas/AnchorDto.
-type AnchorDto struct {
-	ID          string  `json:"id"`
-	Status      string  `json:"status"`
-	Subject     string  `json:"subject"`
-	Serial      string  `json:"serial"`
-	NotBefore   string  `json:"notBefore"`
-	NotAfter    string  `json:"notAfter"`
-	SHA256      string  `json:"sha256"`
-	ActivatesAt string  `json:"activatesAt"`
-	RetiresAt   *string `json:"retiresAt"`
-}
+// seconds is a time as the answers have it: UTC, to the second.
+func seconds(t time.Time) time.Time { return t.UTC().Truncate(time.Second) }
 
-// AnchorsDto matches docs/openapi.yml#/components/schemas/AnchorsDto.
-type AnchorsDto struct {
-	Version string      `json:"version"`
-	Anchors []AnchorDto `json:"anchors"`
-}
-
-// ErrorBody matches docs/openapi.yml#/components/schemas/ErrorBody.
-type ErrorBody struct {
-	Error    string `json:"error"`
-	AnchorID string `json:"anchorId,omitempty"`
-}
-
-// NameRefused matches docs/openapi.yml#/components/schemas/NameRefused.
-type NameRefused struct {
-	Error string `json:"error"`
-	Name  string `json:"name"`
-}
-
-// LeafRequest matches docs/openapi.yml#/components/schemas/LeafRequest.
-type LeafRequest struct {
-	CSR string `json:"csr"`
-}
-
-// LeafDto matches docs/openapi.yml#/components/schemas/LeafDto.
-type LeafDto struct {
-	Certificate string `json:"certificate"`
-	Chain       string `json:"chain"`
-	Serial      string `json:"serial"`
-	NotAfter    string `json:"notAfter"`
-	AnchorID    string `json:"anchorId"`
-}
-
-// WorkloadCertificateRequest matches docs/openapi.yml#/components/schemas/WorkloadCertificateRequest.
-type WorkloadCertificateRequest struct {
-	CSR string `json:"csr"`
-}
-
-// WorkloadCertificateDto matches docs/openapi.yml#/components/schemas/WorkloadCertificateDto.
-type WorkloadCertificateDto struct {
-	Certificate string `json:"certificate"`
-	Chain       string `json:"chain"`
-	Serial      string `json:"serial"`
-	NotAfter    string `json:"notAfter"`
-	AnchorID    string `json:"anchorId"`
-	Principal   string `json:"principal"`
-}
-
-// PublicCertificateDto matches docs/openapi.yml#/components/schemas/PublicCertificateDto.
-type PublicCertificateDto struct {
-	Kind        string   `json:"kind"`
-	Set         string   `json:"set"`
-	Serial      string   `json:"serial"`
-	Names       []string `json:"names"`
-	NotBefore   string   `json:"notBefore"`
-	NotAfter    string   `json:"notAfter"`
-	Issuer      string   `json:"issuer"`
-	Staging     bool     `json:"staging"`
-	Certificate string   `json:"certificate"`
-	Chain       string   `json:"chain"`
-	Key         string   `json:"key"`
-	Temporary   bool     `json:"temporary"`
-}
-
-// HolderDto matches docs/openapi.yml#/components/schemas/HolderDto.
-type HolderDto struct {
-	Holder string `json:"holder"`
-	Serial string `json:"serial"`
-	SeenAt string `json:"seenAt"`
-}
-
-// PublicCertificateStatusDto matches docs/openapi.yml#/components/schemas/PublicCertificateStatusDto.
-type PublicCertificateStatusDto struct {
-	Serial    *string           `json:"serial"`
-	Names     []string          `json:"names"`
-	NotBefore *string           `json:"notBefore"`
-	NotAfter  *string           `json:"notAfter"`
-	Staging   *bool             `json:"staging"`
-	Mode      string            `json:"mode"`
-	Holders   []HolderDto       `json:"holders"`
-	Temporary *bool             `json:"temporary"`
-	OwnSets   []OwnSetStatusDto `json:"ownSets"`
-}
-
-// OwnSetStatusDto matches docs/openapi.yml#/components/schemas/OwnSetStatusDto:
-// one own certificate set, never its key.
-type OwnSetStatusDto struct {
-	Application string      `json:"application"`
-	Serial      *string     `json:"serial"`
-	Names       []string    `json:"names"`
-	NotBefore   *string     `json:"notBefore"`
-	NotAfter    *string     `json:"notAfter"`
-	Temporary   *bool       `json:"temporary"`
-	Staging     *bool       `json:"staging"`
-	Holders     []HolderDto `json:"holders"`
-}
-
-// OwnCertificateRequest matches docs/openapi.yml#/components/schemas/OwnCertificateRequest.
-type OwnCertificateRequest struct {
-	Names []string `json:"names"`
-}
-
-func toAnchorDto(a ca.Anchor) AnchorDto {
-	var retiresAt *string
+func toAnchorDto(a ca.Anchor) apigen.AnchorDto {
+	var retiresAt *time.Time
 	if a.State.RetiresAt != nil {
-		s := a.State.RetiresAt.UTC().Format(time.RFC3339)
+		s := seconds(*a.State.RetiresAt)
 		retiresAt = &s
 	}
-	return AnchorDto{
+	return apigen.AnchorDto{
 		ID:          a.State.ID,
 		Status:      string(a.State.Status),
 		Subject:     a.Subject,
 		Serial:      a.Serial,
-		NotBefore:   a.NotBefore.UTC().Format(time.RFC3339),
-		NotAfter:    a.State.NotAfter.UTC().Format(time.RFC3339),
-		SHA256:      a.State.SHA256,
-		ActivatesAt: a.State.ActivatesAt.UTC().Format(time.RFC3339),
+		NotBefore:   seconds(a.NotBefore),
+		NotAfter:    seconds(a.State.NotAfter),
+		Sha256:      a.State.SHA256,
+		ActivatesAt: seconds(a.State.ActivatesAt),
 		RetiresAt:   retiresAt,
 	}
 }
 
-func toPublicCertificateDto(p *acme.LoadedPair, set string) PublicCertificateDto {
+func toPublicCertificateDto(p *acme.LoadedPair, set string) apigen.PublicCertificateDto {
 	names := p.Names
 	if names == nil {
 		names = []string{}
 	}
-	return PublicCertificateDto{
+	return apigen.PublicCertificateDto{
 		Kind:        "public",
 		Set:         set,
 		Serial:      p.Serial,
 		Names:       names,
-		NotBefore:   p.NotBefore.UTC().Format(time.RFC3339),
-		NotAfter:    p.NotAfter.UTC().Format(time.RFC3339),
+		NotBefore:   seconds(p.NotBefore),
+		NotAfter:    seconds(p.NotAfter),
 		Issuer:      p.Issuer,
 		Staging:     p.Staging,
 		Certificate: p.CertPEM,
@@ -162,32 +52,32 @@ func toPublicCertificateDto(p *acme.LoadedPair, set string) PublicCertificateDto
 	}
 }
 
-func toHolderDtos(holders []publiccert.HolderRecord) []HolderDto {
-	hs := make([]HolderDto, 0, len(holders))
+func toHolderDtos(holders []publiccert.HolderRecord) []apigen.HolderDto {
+	hs := make([]apigen.HolderDto, 0, len(holders))
 	for _, h := range holders {
-		hs = append(hs, HolderDto{
+		hs = append(hs, apigen.HolderDto{
 			Holder: h.Holder,
 			Serial: h.Serial,
-			SeenAt: h.SeenAt.UTC().Format(time.RFC3339),
+			SeenAt: seconds(h.SeenAt),
 		})
 	}
 	return hs
 }
 
-func toOwnSetStatusDto(set *publiccert.CertSet, holders []publiccert.HolderRecord) OwnSetStatusDto {
+func toOwnSetStatusDto(set *publiccert.CertSet, holders []publiccert.HolderRecord) apigen.OwnSetStatusDto {
 	names := set.Names()
 	if names == nil {
 		names = []string{}
 	}
-	dto := OwnSetStatusDto{
+	dto := apigen.OwnSetStatusDto{
 		Application: set.Name(),
 		Names:       names,
 		Holders:     toHolderDtos(holders),
 	}
 	if p := set.Current(); p != nil {
 		ser := p.Serial
-		nb := p.NotBefore.UTC().Format(time.RFC3339)
-		na := p.NotAfter.UTC().Format(time.RFC3339)
+		nb := seconds(p.NotBefore)
+		na := seconds(p.NotAfter)
 		stg := p.Staging
 		tmp := p.Temporary
 		dto.Serial = &ser
@@ -199,19 +89,19 @@ func toOwnSetStatusDto(set *publiccert.CertSet, holders []publiccert.HolderRecor
 	return dto
 }
 
-func toPublicCertificateStatusDto(p *acme.LoadedPair, holders []publiccert.HolderRecord, ownSets []OwnSetStatusDto) PublicCertificateStatusDto {
+func toPublicCertificateStatusDto(p *acme.LoadedPair, holders []publiccert.HolderRecord, ownSets []apigen.OwnSetStatusDto) apigen.PublicCertificateStatusDto {
 	if ownSets == nil {
-		ownSets = []OwnSetStatusDto{}
+		ownSets = []apigen.OwnSetStatusDto{}
 	}
-	dto := PublicCertificateStatusDto{
+	dto := apigen.PublicCertificateStatusDto{
 		Mode:    "writer",
 		Holders: toHolderDtos(holders),
 		OwnSets: ownSets,
 	}
 	if p != nil {
 		ser := p.Serial
-		nb := p.NotBefore.UTC().Format(time.RFC3339)
-		na := p.NotAfter.UTC().Format(time.RFC3339)
+		nb := seconds(p.NotBefore)
+		na := seconds(p.NotAfter)
 		stg := p.Staging
 		tmp := p.Temporary
 		names := p.Names
