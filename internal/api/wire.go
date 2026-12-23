@@ -73,6 +73,7 @@ func toOwnSetStatusDto(set *publiccert.CertSet, holders []publiccert.HolderRecor
 		Application: set.Name(),
 		Names:       names,
 		Holders:     toHolderDtos(holders),
+		Serial:      nil, NotBefore: nil, NotAfter: nil, Temporary: nil, Staging: nil,
 	}
 	if p := set.Current(); p != nil {
 		ser := p.Serial
@@ -97,6 +98,7 @@ func toPublicCertificateStatusDto(p *acme.LoadedPair, holders []publiccert.Holde
 		Mode:    "writer",
 		Holders: toHolderDtos(holders),
 		OwnSets: ownSets,
+		Serial:  nil, Names: nil, NotBefore: nil, NotAfter: nil, Staging: nil, Temporary: nil,
 	}
 	if p != nil {
 		ser := p.Serial
