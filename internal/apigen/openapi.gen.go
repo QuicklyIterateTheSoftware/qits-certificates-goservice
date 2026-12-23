@@ -366,6 +366,11 @@ func (c GetPublicCertificateCall) IfNoneMatch() string {
 	return c.isGetPublicCertificateCall.Text("header", "If-None-Match")
 }
 
+// HasIfNoneMatch reports whether the call has the parameter If-None-Match, be it empty.
+func (c GetPublicCertificateCall) HasIfNoneMatch() bool {
+	return c.isGetPublicCertificateCall.Given("header", "If-None-Match")
+}
+
 // GetPublicCertificateAnswer is an answer of getPublicCertificate. Only the functions below make one.
 type GetPublicCertificateAnswer struct{ isGetPublicCertificateAnswer apicall.Answer }
 
@@ -511,12 +516,13 @@ type AnchorsResourceEndpoints interface {
 }
 
 // RegisterAnchorsResource registers them on mux, each behind gate. fail is the body of a 500.
-func RegisterAnchorsResource(mux apicall.Mux, h AnchorsResourceEndpoints, gate apicall.Gate, fail apicall.Failure) {
+// options, one at most, say how calls are read and answers written.
+func RegisterAnchorsResource(mux apicall.Mux, h AnchorsResourceEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
 	mux.Handle(OpGetAnchors.Pattern, gate(OpGetAnchors, http.HandlerFunc(h.GetAnchors)))
 	mux.Handle(OpRotateAnchors.Pattern, gate(OpRotateAnchors, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.RotateAnchors(ctx, RotateAnchorsCall{c})
 		return a.isRotateAnchorsAnswer, err
-	})))
+	}, options...)))
 }
 
 // LeavesResourceEndpoints are the operations of the tag Leaves Resource.
@@ -527,11 +533,12 @@ type LeavesResourceEndpoints interface {
 }
 
 // RegisterLeavesResource registers them on mux, each behind gate. fail is the body of a 500.
-func RegisterLeavesResource(mux apicall.Mux, h LeavesResourceEndpoints, gate apicall.Gate, fail apicall.Failure) {
+// options, one at most, say how calls are read and answers written.
+func RegisterLeavesResource(mux apicall.Mux, h LeavesResourceEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
 	mux.Handle(OpIssueLeaf.Pattern, gate(OpIssueLeaf, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.IssueLeaf(ctx, IssueLeafCall{c})
 		return a.isIssueLeafAnswer, err
-	})))
+	}, options...)))
 }
 
 // OwnCertificatesResourceEndpoints are the operations of the tag Own Certificates Resource.
@@ -547,15 +554,16 @@ type OwnCertificatesResourceEndpoints interface {
 }
 
 // RegisterOwnCertificatesResource registers them on mux, each behind gate. fail is the body of a 500.
-func RegisterOwnCertificatesResource(mux apicall.Mux, h OwnCertificatesResourceEndpoints, gate apicall.Gate, fail apicall.Failure) {
+// options, one at most, say how calls are read and answers written.
+func RegisterOwnCertificatesResource(mux apicall.Mux, h OwnCertificatesResourceEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
 	mux.Handle(OpRegisterOwnCertificate.Pattern, gate(OpRegisterOwnCertificate, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.RegisterOwnCertificate(ctx, RegisterOwnCertificateCall{c})
 		return a.isRegisterOwnCertificateAnswer, err
-	})))
+	}, options...)))
 	mux.Handle(OpDeleteOwnCertificate.Pattern, gate(OpDeleteOwnCertificate, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.DeleteOwnCertificate(ctx, DeleteOwnCertificateCall{c})
 		return a.isDeleteOwnCertificateAnswer, err
-	})))
+	}, options...)))
 }
 
 // PublicCertificateResourceEndpoints are the operations of the tag Public Certificate Resource.
@@ -571,15 +579,16 @@ type PublicCertificateResourceEndpoints interface {
 }
 
 // RegisterPublicCertificateResource registers them on mux, each behind gate. fail is the body of a 500.
-func RegisterPublicCertificateResource(mux apicall.Mux, h PublicCertificateResourceEndpoints, gate apicall.Gate, fail apicall.Failure) {
+// options, one at most, say how calls are read and answers written.
+func RegisterPublicCertificateResource(mux apicall.Mux, h PublicCertificateResourceEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
 	mux.Handle(OpGetPublicCertificate.Pattern, gate(OpGetPublicCertificate, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetPublicCertificate(ctx, GetPublicCertificateCall{c})
 		return a.isGetPublicCertificateAnswer, err
-	})))
+	}, options...)))
 	mux.Handle(OpGetPublicCertificateStatus.Pattern, gate(OpGetPublicCertificateStatus, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetPublicCertificateStatus(ctx, GetPublicCertificateStatusCall{c})
 		return a.isGetPublicCertificateStatusAnswer, err
-	})))
+	}, options...)))
 }
 
 // WorkloadCertificatesResourceEndpoints are the operations of the tag Workload Certificates Resource.
@@ -590,11 +599,12 @@ type WorkloadCertificatesResourceEndpoints interface {
 }
 
 // RegisterWorkloadCertificatesResource registers them on mux, each behind gate. fail is the body of a 500.
-func RegisterWorkloadCertificatesResource(mux apicall.Mux, h WorkloadCertificatesResourceEndpoints, gate apicall.Gate, fail apicall.Failure) {
+// options, one at most, say how calls are read and answers written.
+func RegisterWorkloadCertificatesResource(mux apicall.Mux, h WorkloadCertificatesResourceEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
 	mux.Handle(OpIssueWorkloadCertificate.Pattern, gate(OpIssueWorkloadCertificate, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.IssueWorkloadCertificate(ctx, IssueWorkloadCertificateCall{c})
 		return a.isIssueWorkloadCertificateAnswer, err
-	})))
+	}, options...)))
 }
 
 // DefaultEndpoints are the operations of the tag Default.
@@ -606,6 +616,7 @@ type DefaultEndpoints interface {
 }
 
 // RegisterDefault registers them on mux, each behind gate. fail is the body of a 500.
-func RegisterDefault(mux apicall.Mux, h DefaultEndpoints, gate apicall.Gate, fail apicall.Failure) {
+// options, one at most, say how calls are read and answers written.
+func RegisterDefault(mux apicall.Mux, h DefaultEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
 	mux.Handle(OpOpenapi.Pattern, gate(OpOpenapi, http.HandlerFunc(h.Openapi)))
 }

@@ -73,12 +73,12 @@ func New(h Handler) http.Handler {
 // Register mounts every route: the API, the health probes and the OpenAPI
 // document. contracts.CheckOpenAPI holds docs/openapi.yml to them.
 func (h Handler) Register(mux Mux) {
-	apigen.RegisterAnchorsResource(mux, h, h.gate, h.failed)
-	apigen.RegisterLeavesResource(mux, h, h.gate, h.failed)
-	apigen.RegisterWorkloadCertificatesResource(mux, h, h.gate, h.failed)
-	apigen.RegisterPublicCertificateResource(mux, h, h.gate, h.failed)
-	apigen.RegisterOwnCertificatesResource(mux, h, h.gate, h.failed)
-	apigen.RegisterDefault(mux, document{apidocs.Handler(docs.OpenAPI)}, h.gate, h.failed)
+	apigen.RegisterAnchorsResource(mux, h, h.gate, h.failed, wire)
+	apigen.RegisterLeavesResource(mux, h, h.gate, h.failed, wire)
+	apigen.RegisterWorkloadCertificatesResource(mux, h, h.gate, h.failed, wire)
+	apigen.RegisterPublicCertificateResource(mux, h, h.gate, h.failed, wire)
+	apigen.RegisterOwnCertificatesResource(mux, h, h.gate, h.failed, wire)
+	apigen.RegisterDefault(mux, document{apidocs.Handler(docs.OpenAPI)}, h.gate, h.failed, wire)
 	if h.Probes != nil {
 		// Mount health under /certificates/q/health/*
 		sub := http.NewServeMux()
@@ -87,6 +87,10 @@ func (h Handler) Register(mux Mux) {
 		mux.Handle("/certificates/q/health", http.StripPrefix("/certificates", sub))
 	}
 }
+
+// wire is how callers know this service: an answer ends with its JSON, and text after a
+// request's body is left unread.
+var wire = apicall.Options{NoNewline: true, TextAfterBody: true}
 
 // document serves docs/openapi.yml.
 type document struct{ handler http.Handler }
@@ -101,10 +105,9 @@ func (h Handler) gate(op apicall.Operation, next http.Handler) http.Handler {
 	case apigen.OpGetAnchors, apigen.OpOpenapi:
 		return next // open, and behind the ingress gate
 	case apigen.OpRotateAnchors:
-		return h.requireRoles(asItWas(next), auth.RoleAdmin)
+		return h.requireRoles(next, auth.RoleAdmin)
 	}
 	tlsOnly := op == apigen.OpGetPublicCertificate || op == apigen.OpRegisterOwnCertificate || op == apigen.OpDeleteOwnCertificate
-	next = asItWas(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Defense in depth: TLSOnly already enforces 404 before auth on plain 8080.
 		if tlsOnly && !tlsserver.IsTLS(r.Context()) {
