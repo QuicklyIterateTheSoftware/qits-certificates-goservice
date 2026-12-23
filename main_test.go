@@ -774,6 +774,10 @@ func closedPort(t *testing.T) string {
 	return addr
 }
 
+// bound ends a broken run only: a start, a refusal or a scheduled call that
+// works needs a small part of it, also on a busy node.
+const bound = time.Minute
+
 // Every way the start is refused, each named in the error run returns, and
 // logged once the logger is up.
 func TestRunRefusesToStart(t *testing.T) {
@@ -783,6 +787,8 @@ func TestRunRefusesToStart(t *testing.T) {
 		want   string
 		logged bool // the failure comes after the logger is set up
 	}{
+		// The two unreachable cases dial a closed port and end when db.Open's
+		// patience (db.Patience, 14 s) runs out, well inside the bound.
 		{name: "no ACME mode", want: "QITS_CERTIFICATES_ACME_MODE is required",
 			env: func(*testing.T) map[string]string { return map[string]string{"QITS_CERTIFICATES_ACME_MODE": ""} }},
 		{name: "follower mode", want: "follower mode, which is gone",
@@ -839,8 +845,21 @@ func TestRunRefusesToStart(t *testing.T) {
 			}
 			logs := &syncBuffer{}
 			seams(t, logs)
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), bound)
 			defer cancel()
+			// A run that binds both listeners got past every refusal: end it
+			// at once instead of serving until the bound.
+			binds := 0
+			listen = func(network, addr string) (net.Listener, error) {
+				ln, err := net.Listen(network, addr)
+				if err == nil {
+					if binds++; binds == 2 {
+						t.Errorf("run listened, want an error naming %q", tc.want)
+						cancel()
+					}
+				}
+				return ln, err
+			}
 			err := run(ctx)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("run() = %v, want an error naming %q", err, tc.want)
@@ -958,7 +977,7 @@ func TestRunDailyAtSchedulesByUTCClock(t *testing.T) {
 	cases := []struct {
 		name  string
 		clock time.Time // what the clock reads when the scan is scheduled
-		fires bool      // within the test's patience
+		fires bool      // today, rather than tomorrow
 	}{
 		{"just before 06:00 runs at 06:00", time.Date(2026, 12, 21, 5, 59, 59, 950_000_000, time.UTC), true},
 		{"exactly 06:00 waits for tomorrow", time.Date(2026, 12, 21, 6, 0, 0, 0, time.UTC), false},
@@ -976,6 +995,12 @@ func TestRunDailyAtSchedulesByUTCClock(t *testing.T) {
 				defer close(done)
 				runDailyAt(ctx, 6, 0, clock, func() { fired <- clock() })
 			}()
+			// A scan due at 06:00 is waited for however slow the node is; one
+			// due tomorrow must stay silent for a short window.
+			patience := 300 * time.Millisecond
+			if tc.fires {
+				patience = bound
+			}
 			select {
 			case at := <-fired:
 				if !tc.fires {
@@ -984,7 +1009,7 @@ func TestRunDailyAtSchedulesByUTCClock(t *testing.T) {
 				if at.UTC().Hour() != 6 || at.UTC().Minute() != 0 {
 					t.Fatalf("fired at %s, want 06:00 UTC", at.UTC())
 				}
-			case <-time.After(300 * time.Millisecond):
+			case <-time.After(patience):
 				if tc.fires {
 					t.Fatal("never fired")
 				}
