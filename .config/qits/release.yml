@@ -19,3 +19,5 @@ contracts:
   pacts:
     qits-idp-service: { packages: [maven] }
     qits-events-service: { packages: [maven] }
+    # The ProjectCreated, ProjectChanged and ProjectDeleted the project listener reads (qits-5245).
+    qits-projects-goservice: { packages: [maven] }

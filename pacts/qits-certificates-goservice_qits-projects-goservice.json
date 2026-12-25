@@ -1,0 +1,198 @@
+{
+  "consumer": {
+    "name": "qits-certificates-goservice"
+  },
+  "interactions": [
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-projects-goservice",
+            "event": "ProjectChanged",
+            "listener": "certificates-project-names",
+            "operationId": "reconcileProject"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "slug": "contract-00000001",
+          "supportsEnvironments": true
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "ProjectChanged published by reconcileProject to certificates-project-names",
+      "matchingRules": {
+        "body": {
+          "$.projectId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.slug": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.supportsEnvironments": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a project exists",
+          "params": {
+            "projectId": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-projects-goservice",
+            "event": "ProjectCreated",
+            "listener": "certificates-project-names",
+            "operationId": "createProject"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "slug": "contract-00000001",
+          "supportsEnvironments": true
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "ProjectCreated published by createProject to certificates-project-names",
+      "matchingRules": {
+        "body": {
+          "$.projectId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.slug": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.supportsEnvironments": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a project slug that names no project",
+          "params": {
+            "slug": "contract-00000001"
+          }
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-projects-goservice",
+            "event": "ProjectDeleted",
+            "listener": "certificates-project-names",
+            "operationId": "deleteProject"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "slug": "contract-00000001"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "ProjectDeleted published by deleteProject to certificates-project-names",
+      "matchingRules": {
+        "body": {
+          "$.projectId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.slug": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a project exists",
+          "params": {
+            "projectId": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    }
+  ],
+  "metadata": {
+    "pactSpecification": {
+      "version": "4.0"
+    }
+  },
+  "provider": {
+    "name": "qits-projects-goservice"
+  }
+}
