@@ -249,6 +249,7 @@ func Start(t testing.TB, opts Options) *Env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	workloads.SetDomain(opts.Domain)
 
 	projects := publiccert.NewProjectStore(pool)
 	announcer := publiccert.NewIssuedAnnouncer(pool, opts.Bus, clk.Now, log)

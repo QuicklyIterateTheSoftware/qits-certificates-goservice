@@ -110,6 +110,12 @@ func TestExtractTokenClaims(t *testing.T) {
 	}{
 		{"agent and project from the payload", base(jwtWithPayload(`{"agent":"a1","project":"p1"}`), nil),
 			ca.TokenClaims{Subject: "s", Groups: []string{"g"}, CredentialType: "cli", Agent: "a1", Project: "p1"}},
+		{"what the service may publish, raw", base(jwtWithPayload(`{"project":"*","public_endpoints":{"host":"h","new":1}}`), nil),
+			ca.TokenClaims{Subject: "s", Groups: []string{"g"}, CredentialType: "cli", Project: "*", PublicEndpoints: json.RawMessage(`{"host":"h","new":1}`)}},
+		{"a public_endpoints of another type loses nothing beside it", base(jwtWithPayload(`{"public_endpoints":["x"],"agent":"a1","project":"p1"}`), nil),
+			ca.TokenClaims{Subject: "s", Groups: []string{"g"}, CredentialType: "cli", Agent: "a1", Project: "p1", PublicEndpoints: json.RawMessage(`["x"]`)}},
+		{"a null public_endpoints", base(jwtWithPayload(`{"public_endpoints":null,"agent":"a1"}`), nil),
+			ca.TokenClaims{Subject: "s", Groups: []string{"g"}, CredentialType: "cli", Agent: "a1", PublicEndpoints: json.RawMessage(`null`)}},
 		{"an act claim", base("", json.RawMessage(`{"sub":"x"}`)),
 			ca.TokenClaims{Subject: "s", Groups: []string{"g"}, CredentialType: "cli", HasAct: true}},
 		{"a null act claim", base("", json.RawMessage(`null`)),

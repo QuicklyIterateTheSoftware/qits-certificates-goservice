@@ -605,6 +605,15 @@ func TestAWorkloadGetsAClientCertificateForItsOwnPrincipal(t *testing.T) {
 		t.Fatalf("lifetime = %s, want one day from five minutes back", got)
 	}
 
+	// run() hands QITS_DOMAIN over: what the token lets the service publish is stated.
+	edge = idp.Mint(t, []string{auth.RoleSystem, "clients/dev-qits-edge"}, map[string]any{"sub": "dev-qits-edge", "project": "*",
+		"public_endpoints": json.RawMessage(`{"host":"nodes.public.wohlben.eu","issuer":false,"paths":[{"path":"/join","access":"open","cookies":[]}]}`)})
+	r = do(t, nil, http.MethodPost, door, edge, csr(t, "x", nil), nil)
+	decode(t, r, &issued)
+	if cert = certificates(t, issued.Certificate)[0]; len(cert.URIs) != 2 || cert.URIs[1].String() != "urn:qits:public:nodes.public.wohlben.eu/join?access=open" {
+		t.Fatalf("public names = %v", cert.URIs)
+	}
+
 	agent := idp.Mint(t, []string{auth.RoleAgent}, map[string]any{"sub": "tok-workspace-agent-x", "agent": agentID, "project": project})
 	r = do(t, nil, http.MethodPost, door, agent, csr(t, "application:qits-idp", nil), nil)
 	if r.status != http.StatusCreated {

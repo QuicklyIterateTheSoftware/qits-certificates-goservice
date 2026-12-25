@@ -15,6 +15,7 @@ import (
 	"qits.wohlben.eu/qits-certificates-goservice/internal/serials"
 	"qits.wohlben.eu/qits-certificates-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-integrations-golib/publicgrant"
 )
 
 const (
@@ -186,6 +187,48 @@ func TestWorkloadBadCSRIs400AndAudited(t *testing.T) {
 		if line := onlyAudit(t, env); !strings.HasSuffix(line, "reason="+tc.error) {
 			t.Fatalf("%s: audit %q", tc.label, line)
 		}
+	}
+}
+
+// The token's public_endpoints goes from the signed bearer into the certificate,
+// and one the CA cannot take costs the caller nothing else (qits-5263).
+func TestWorkloadCertificateStatesWhatTheTokenSaysItsServiceMayPublish(t *testing.T) {
+	env := workloadEnv(t)
+	issue := func(host string) (*x509.Certificate, answer) {
+		token := bearer(t, env, []string{auth.RoleSystem, "clients/dev-qits-edge"}, map[string]any{
+			"sub": "dev-qits-edge", "project": "*",
+			publicgrant.Claim: map[string]any{"host": host, "issuer": true, "paths": []any{
+				map[string]any{"path": "/join", "access": "open", "cookies": []string{"state"}},
+			}},
+		})
+		a := postWorkload(t, env, token, testkit.FixtureCSR(t, "two-names.csr.pem"))
+		if a.Status != http.StatusCreated {
+			t.Fatalf("%s: %d %s", host, a.Status, a.Body)
+		}
+		var dto apigen.WorkloadCertificateDto
+		a.decode(t, &dto)
+		return certs(t, dto.Certificate)[0], a
+	}
+
+	c, a := issue("nodes.public.wohlben.eu")
+	want := []string{
+		"urn:qits:principal:application:qits-edge",
+		"urn:qits:public:nodes.public.wohlben.eu/join?access=open&cookie=state",
+		"urn:qits:public-issuer:nodes.public.wohlben.eu",
+	}
+	if !slices.Equal(uris(c), want) || len(a.json(t)) != 6 {
+		t.Fatalf("URIs = %v, answer %s", uris(c), a.Body)
+	}
+	if line := onlyAudit(t, env); !strings.Contains(line, " names="+want[0]+",dev-qits-edge,"+want[1]+","+want[2]+" ") {
+		t.Fatalf("audit %q", line)
+	}
+
+	env.AuditBuf.Reset()
+	if c, _ = issue("nodes.public.example.org"); !slices.Equal(uris(c), want[:1]) {
+		t.Fatalf("a foreign host: URIs = %v", uris(c))
+	}
+	if log := env.AuditBuf.String(); strings.Count(log, "level=ERROR") != 1 || !strings.Contains(log, "principal=application:qits-edge") {
+		t.Fatalf("a foreign host: log %s", log)
 	}
 }
 

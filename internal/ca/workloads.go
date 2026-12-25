@@ -6,6 +6,8 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-certificates-goservice/internal/serials"
+	"qits.wohlben.eu/qits-integrations-golib/publicgrant"
 )
 
 const maxWorkloadCN = 64
@@ -30,6 +33,9 @@ type TokenClaims struct {
 	Project        string
 	CredentialType string
 	HasAct         bool
+	// PublicEndpoints is the claim publicgrant.Claim as the token has it, not
+	// yet checked; empty when the token has none.
+	PublicEndpoints json.RawMessage
 }
 
 // WorkloadPrincipal is the resolved workload identity from a platform JWT.
@@ -127,6 +133,7 @@ type IssuedWorkloadCertificate struct {
 type WorkloadCertificates struct {
 	anchors     *Anchors
 	environment string
+	domain      string // QITS_DOMAIN; empty: no public paths are stated
 	validity    time.Duration
 	now         func() time.Time
 	rng         io.Reader
@@ -158,6 +165,11 @@ func NewWorkloadCertificates(anchors *Anchors, env string, validity, leafValidit
 		audit:       audit,
 	}, nil
 }
+
+// SetDomain sets QITS_DOMAIN, below which the public host of an application has
+// to be. Call it before the first Issue. Without it no certificate states what
+// its service may publish.
+func (w *WorkloadCertificates) SetDomain(domain string) { w.domain = domain }
 
 // SetClock overrides the clock (tests only).
 func (w *WorkloadCertificates) SetClock(fn func() time.Time) {
@@ -239,6 +251,21 @@ func (w *WorkloadCertificates) Issue(claims *TokenClaims, csrPEM string) (*Issue
 		}
 	}
 
+	// What the service may publish at the public ingress (qits-5263). A
+	// statement that cannot be taken costs only itself: the service needs its
+	// certificate for other things too.
+	if principal.Kind == "application" && len(claims.PublicEndpoints) > 0 {
+		grant, err := w.publicURIs(claims.PublicEndpoints)
+		if err != nil {
+			w.audit.Error("a workload certificate leaves out what its service may publish: the token's "+publicgrant.Claim+" is not usable",
+				"principal", Printable(principalStr), "reason", printableText(err.Error()))
+		}
+		for _, g := range grant {
+			uris = append(uris, g)
+			namesForAudit = append(namesForAudit, g.String())
+		}
+	}
+
 	now, rng := w.clockAndEntropy()
 	signer, err := w.anchors.Signer()
 	if err != nil {
@@ -261,6 +288,34 @@ func (w *WorkloadCertificates) Issue(claims *TokenClaims, csrPEM string) (*Issue
 	}
 	w.auditDecision("ISSUED", requester, principalStr, namesForAudit, issued.Serial, issued.AnchorID, issued.NotAfter, "")
 	return issued, nil
+}
+
+// publicURIs are the URI names that state the grant in raw, or none and the
+// reason.
+func (w *WorkloadCertificates) publicURIs(raw json.RawMessage) ([]*url.URL, error) {
+	if w.domain == "" {
+		return nil, errors.New("the platform's domain is not known")
+	}
+	grant, err := publicgrant.Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	if err := grant.Validate(w.domain); err != nil {
+		return nil, err
+	}
+	return grant.URIs()
+}
+
+// printableText is at most 255 bytes of s, each outside printable ASCII as '?'.
+// Unlike Printable it keeps spaces.
+func printableText(s string) string {
+	b := []byte(s[:min(len(s), 255)])
+	for i, c := range b {
+		if c < 0x20 || c >= 0x7f {
+			b[i] = '?'
+		}
+	}
+	return string(b)
 }
 
 func signWorkloadCert(

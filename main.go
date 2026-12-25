@@ -124,6 +124,7 @@ func run(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
+	workloads.SetDomain(cfg.Domain)
 
 	// Startup anchor tick: does not crash process on store error (readiness stays DOWN).
 	if startErr := anchors.Start(); startErr != nil {
