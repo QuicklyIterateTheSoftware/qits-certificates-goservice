@@ -4,6 +4,7 @@
 //   - TestOpenAPI: docs/openapi.yml against registered routes
 //   - TestRoles: the callers docs/openapi.yml names against this service
 //   - TestGoldenMasters: golden-masters/ replayed against this service
+//   - TestGoldenEvents: the events those requests and the scenarios publish, recorded beside the answers
 //   - TestConsumerPacts: every deployed consumer pact against qits-certificates-service
 //   - TestOwnPacts: pacts/ for qits-idp-service and qits-events-service
 //   - TestEveryCallHasAPact: call guard ensuring no unpacted outbound HTTP call
@@ -32,8 +33,11 @@ func TestMain(m *testing.M) {
 }
 
 func start(t *testing.T) (*testkit.Env, *states) {
-	env := testkit.Start(t, testkit.Options{})
-	return env, newStates(t, env)
+	bus := &recordingBus{}
+	env := testkit.Start(t, testkit.Options{Bus: bus})
+	s := newStates(t, env)
+	s.bus = bus
+	return env, s
 }
 
 func TestOpenAPI(t *testing.T) {
@@ -54,11 +58,13 @@ func TestConsumerPacts(t *testing.T) {
 			if !setUp {
 				return nil, nil
 			}
+			s.t = t // an event's replay leaves its own, finished one
 			s.reset()
 			return models.ProviderStateResponse(setup().params), nil
 		}
 	}
 	contracts.Verify(t, contracts.Options{
+		Golden: golden(t, s),
 		Request: provider.VerifyRequest{
 			ProviderBaseURL: env.TLSURL,
 			StateHandlers:   handlers,

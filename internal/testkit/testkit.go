@@ -186,6 +186,7 @@ type Options struct {
 	LeafRequesters []string
 	OwnRegistrars  []string
 	UseIngressGate bool
+	Bus            publiccert.EventPublisher // nil: nothing is published
 }
 
 // Env is a running in-process test instance of qits-certificates-goservice.
@@ -250,8 +251,8 @@ func Start(t testing.TB, opts Options) *Env {
 	}
 
 	projects := publiccert.NewProjectStore(pool)
-	announcer := publiccert.NewIssuedAnnouncer(pool, nil, clk.Now, log)
-	expiring := publiccert.NewExpiringHolders(pool, nil, clk.Now, log)
+	announcer := publiccert.NewIssuedAnnouncer(pool, opts.Bus, clk.Now, log)
+	expiring := publiccert.NewExpiringHolders(pool, opts.Bus, clk.Now, log)
 	publicCerts := publiccert.NewPublicCertificates(publicDir, acme.ModeOff, pool, announcer, expiring, nil, nil, clk.Now, log)
 
 	mgr := publiccert.NewManager(publiccert.ManagerConfig{

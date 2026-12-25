@@ -1,0 +1,22 @@
+{
+  "addedNames": [
+    "*.qits.example.test"
+  ],
+  "kind": "public",
+  "names": [
+    "example.test",
+    "*.example.test",
+    "*.qits.example.test"
+  ],
+  "notAfter": "2026-01-01T00:00:00Z",
+  "notBefore": "2026-01-01T00:00:00Z",
+  "previousSerial": "39e2c7d1a0b84f6e9d5c3b2a1f0e9d8c",
+  "removedNames": [
+    "*.retired.example.test"
+  ],
+  "serial": "d62b29e2c36936029d1da2921bb6e5",
+  "set": "wildcard",
+  "source": "IMPORTED",
+  "staging": false,
+  "temporary": false
+}

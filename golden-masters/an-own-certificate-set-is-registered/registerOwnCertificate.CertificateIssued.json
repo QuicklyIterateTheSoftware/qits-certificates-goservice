@@ -1,0 +1,17 @@
+{
+  "addedNames": [
+    "public.qits.wohlben.eu"
+  ],
+  "kind": "public",
+  "names": [
+    "public.qits.wohlben.eu"
+  ],
+  "notAfter": "2026-01-01T00:00:00Z",
+  "notBefore": "2026-01-01T00:00:00Z",
+  "removedNames": [],
+  "serial": "d9877ece6d368aac1a6f419ec627c76b",
+  "set": "qits-public",
+  "source": "ORDERED",
+  "staging": false,
+  "temporary": true
+}

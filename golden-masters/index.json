@@ -1,6 +1,8 @@
 {
   "formatVersion": 1,
   "provider": "qits-certificates",
+  "publishesRecorded": true,
+  "payloadsRecorded": true,
   "states": [
     {
       "name": "a holder of the current public certificate",
@@ -315,7 +317,24 @@
               "$.key"
             ],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "CertificateIssued"
+          ],
+          "events": [
+            {
+              "name": "CertificateIssued",
+              "file": "an-own-certificate-set-is-registered/registerOwnCertificate.CertificateIssued.json",
+              "frozen": {
+                "ids": [],
+                "instants": [
+                  "$.notAfter",
+                  "$.notBefore"
+                ],
+                "strings": []
+              }
+            }
+          ]
         }
       ]
     },
@@ -656,6 +675,58 @@
             "instants": [],
             "strings": [],
             "listFilteredTo": null
+          }
+        }
+      ]
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "a-holder-keeps-a-superseded-certificate",
+      "events": [
+        {
+          "name": "CertificateExpiring",
+          "file": "events/a-holder-keeps-a-superseded-certificate.CertificateExpiring.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.notAfter"
+            ],
+            "strings": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "a-public-certificate-is-issued",
+      "events": [
+        {
+          "name": "CertificateIssued",
+          "file": "events/a-public-certificate-is-issued.CertificateIssued.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.notAfter",
+              "$.notBefore"
+            ],
+            "strings": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "a-public-certificate-is-renewed",
+      "events": [
+        {
+          "name": "CertificateIssued",
+          "file": "events/a-public-certificate-is-renewed.CertificateIssued.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.notAfter",
+              "$.notBefore"
+            ],
+            "strings": []
           }
         }
       ]

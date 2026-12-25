@@ -28,11 +28,18 @@ type goldenOp struct {
 	Status          int               `json:"status"`
 	ResponseHeaders map[string]string `json:"responseHeaders"`
 	File            *string           `json:"file"`
+	Events          []goldenEventFile `json:"events"`
 	Frozen          struct {
 		IDs      []string `json:"ids"`
 		Instants []string `json:"instants"`
 		Strings  []string `json:"strings"`
 	} `json:"frozen"`
+}
+
+// goldenEventFile names the payload of a published event. TestGoldenEvents
+// holds it; the walk for stale files only has to know it.
+type goldenEventFile struct {
+	File string `json:"file"`
 }
 
 // TestGoldenMasters replays all 17 interactions recorded in golden-masters/index.json
@@ -57,6 +64,9 @@ func TestGoldenMasters(t *testing.T) {
 			Params     map[string]string `json:"params"`
 			Operations []goldenOp        `json:"operations"`
 		} `json:"states"`
+		Scenarios []struct {
+			Events []goldenEventFile `json:"events"`
+		} `json:"scenarios"`
 	}
 	if err := json.Unmarshal(raw, &index); err != nil {
 		t.Fatal(err)
@@ -66,12 +76,20 @@ func TestGoldenMasters(t *testing.T) {
 	handlers := s.handlers()
 	named := map[string]bool{"index.json": true}
 	n := 0
+	for _, sc := range index.Scenarios {
+		for _, e := range sc.Events {
+			named[e.File] = true
+		}
+	}
 
 	for _, st := range index.States {
 		for _, op := range st.Operations {
 			n++
 			if op.File != nil {
 				named[*op.File] = true
+			}
+			for _, e := range op.Events {
+				named[e.File] = true
 			}
 			t.Run(st.Slug+"/"+op.OperationID, func(t *testing.T) {
 				setupFn, ok := handlers[st.Name]

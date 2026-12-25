@@ -32,6 +32,7 @@ type stateSetup struct {
 type states struct {
 	t   testing.TB
 	env *testkit.Env
+	bus *recordingBus // set by start
 
 	mu            sync.Mutex
 	currentBearer string
