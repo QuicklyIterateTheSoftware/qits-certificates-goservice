@@ -10,8 +10,8 @@ require (
 	golang.org/x/net v0.60.0
 	qits.wohlben.eu/qits-events-golden-masters v0.20261226.133632
 	qits.wohlben.eu/qits-eventstream-golib v0.20261226.133940
-	qits.wohlben.eu/qits-idp-golden-masters v0.20261225.182454
-	qits.wohlben.eu/qits-integrations-golib v0.20261225.180934
+	qits.wohlben.eu/qits-idp-golden-masters v0.20261226.175548
+	qits.wohlben.eu/qits-integrations-golib v0.20261226.175553
 	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261226.101742
 )
 
