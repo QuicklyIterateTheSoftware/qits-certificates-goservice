@@ -127,8 +127,8 @@ gopkg.in/check.v1 v1.0.0-20201130134442-10cb98267c6c/go.mod h1:JHkPIbrfpd72SG/EV
 gopkg.in/yaml.v3 v3.0.0-20200313102051-9f266ea9e77c/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
 gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=
 gopkg.in/yaml.v3 v3.0.1/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
-qits.wohlben.eu/qits-events-golden-masters v0.20261223.61331 h1:LhbGqf48/2ui+Qz8KeSOZleZ108QrW8eJyXfwN5ofd8=
-qits.wohlben.eu/qits-events-golden-masters v0.20261223.61331/go.mod h1:63U4qV78NoZxodyN6ioFLoLXDfAo/CvxBmb8iYvWYT0=
+qits.wohlben.eu/qits-events-golden-masters v0.20261226.133632 h1:uwmpmFtiHcm3c4+0ab6lD20iXOpInz/pliu+ES6KTtU=
+qits.wohlben.eu/qits-events-golden-masters v0.20261226.133632/go.mod h1:63U4qV78NoZxodyN6ioFLoLXDfAo/CvxBmb8iYvWYT0=
 qits.wohlben.eu/qits-eventstream-golib v0.20261226.133940 h1:QfT1u5dtTs2G12v6R09fWnQo1SP1CV5nZf05IaeHjKs=
 qits.wohlben.eu/qits-eventstream-golib v0.20261226.133940/go.mod h1:DYBnTHrDXa2VN7tRlmqGYL+RU06dQHd6BKApxw5jdOo=
 qits.wohlben.eu/qits-idp-golden-masters v0.20261225.182454 h1:Ykvny/QqBVL3lNEX/W645nCjVFtX/q1PP7R8nn41vXk=
