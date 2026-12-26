@@ -27,6 +27,25 @@ const (
 	expiringLeadWindow = 7 * 24 * time.Hour
 )
 
+// eventKeep is how long qits-events keeps each event published here. The publisher decides: the
+// events consumers rebuild their state from are for good, and every other one is kept at least
+// 8 days, as waits read 7 days back (qits-5391).
+var eventKeep = map[string]eventstream.Keep{
+	EventCertificateIssued:   eventstream.KeepDays(30),
+	EventCertificateExpiring: eventstream.KeepDays(30),
+}
+
+// publish sets ev's Keep and hands it to bus. An event without one is not published.
+func publish(ctx context.Context, bus EventPublisher, ev eventstream.Event) error {
+	keep, ok := eventKeep[ev.Name]
+	if !ok {
+		return fmt.Errorf("no Keep declared for event %s", ev.Name)
+	}
+	ev.Keep = keep
+	_, err := bus.Publish(ctx, ev)
+	return err
+}
+
 // EventPublisher is the eventstream publish seam.
 type EventPublisher interface {
 	Publish(ctx context.Context, ev eventstream.Event) (string, error)
@@ -172,7 +191,7 @@ func (a *IssuedAnnouncer) announceRow(ctx context.Context, row store.Certificate
 	if row.SetName != WildcardSet {
 		desc = fmt.Sprintf("Own certificate %s of %s issued (%s)", row.Serial, row.SetName, row.Source)
 	}
-	if _, err := a.bus.Publish(ctx, eventstream.Event{
+	if err := publish(ctx, a.bus, eventstream.Event{
 		Name:        EventCertificateIssued,
 		Payload:     payload,
 		Description: desc,
@@ -285,7 +304,7 @@ func (e *ExpiringHolders) passSet(ctx context.Context, set string, current *acme
 		}
 		desc := fmt.Sprintf("Holder %s still holds public certificate %s (expires %s; current %s)",
 			h.Holder, h.Serial, payload.NotAfter, current.Serial)
-		if _, err := e.bus.Publish(ctx, eventstream.Event{
+		if err := publish(ctx, e.bus, eventstream.Event{
 			Name:        EventCertificateExpiring,
 			Payload:     payload,
 			Description: desc,
