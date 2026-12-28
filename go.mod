@@ -8,11 +8,11 @@ require (
 	github.com/pact-foundation/pact-go/v2 v2.9.1
 	golang.org/x/crypto v0.57.0
 	golang.org/x/net v0.60.0
-	qits.wohlben.eu/qits-events-golden-masters v0.20261226.133632
+	qits.wohlben.eu/qits-events-golden-masters v0.20261228.192007
 	qits.wohlben.eu/qits-eventstream-golib v0.20261228.191845
 	qits.wohlben.eu/qits-idp-golden-masters v0.20261228.175516
 	qits.wohlben.eu/qits-integrations-golib v0.20261228.192659
-	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261228.113244
+	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261228.194315
 )
 
 require (
