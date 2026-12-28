@@ -295,6 +295,7 @@ paths:
       security:
       - SecurityScheme:
         - qits:admin
+        - qits:admin-agent
   /certificates/api/leaves:
     post:
       summary: "Sign a leaf certificate for a CSR, with the ACTIVE anchor"

@@ -197,6 +197,18 @@ func TestRotateMakesAPendingAnchorOnceAndOnlyForAnAdmin(t *testing.T) {
 		t.Fatalf("agent rotate: %d", a.Status)
 	}
 
+	for name, roles := range map[string][]string{
+		"a desk":       {"qits:agent", "qits:desk"},
+		"a desk admin": {"qits:agent", "qits:desk", "qits:desk-admin"},
+	} {
+		if a := send(t, http.MethodPost, env.PlainURL+rotatePath, subject(t, env, "someone", roles...), ""); a.Status != http.StatusForbidden {
+			t.Fatalf("%s rotates: %d", name, a.Status)
+		}
+	}
+	if lines := env.AuditBuf.String(); strings.Contains(lines, "ROTATED") {
+		t.Fatalf("a refused rotation is audited as one: %s", lines)
+	}
+
 	a := send(t, http.MethodPost, env.PlainURL+rotatePath, admin, "")
 	if a.Status != http.StatusCreated || !strings.HasPrefix(a.Header.Get("Content-Type"), "application/json") {
 		t.Fatalf("admin rotate: %d %s", a.Status, a.Body)
@@ -208,6 +220,9 @@ func TestRotateMakesAPendingAnchorOnceAndOnlyForAnAdmin(t *testing.T) {
 		t.Fatalf("created anchor: %+v", created)
 	}
 	noKey(t, "rotate", a)
+	if got, want := onlyAudit(t, env), "certificates decision=ROTATED kind=anchor principal=subject:operator anchor="+created.ID; got != want {
+		t.Fatalf("audit %q, want %q", got, want)
+	}
 
 	again := send(t, http.MethodPost, env.PlainURL+rotatePath, admin, "")
 	var conflict apigen.ErrorBody
@@ -219,6 +234,34 @@ func TestRotateMakesAPendingAnchorOnceAndOnlyForAnAdmin(t *testing.T) {
 	published := certs(t, string(send(t, http.MethodGet, env.PlainURL+anchorsPath, "", "").Body))
 	if len(published) != 2 || !bytes.Equal(published[0].Raw, certs(t, fixtureAnchorPEM(t, testkit.ActiveFixtureID))[0].Raw) {
 		t.Fatalf("published %d anchors, the ACTIVE one first expected", len(published))
+	}
+}
+
+// An admin agent rotates as an admin does, and the audit names the agent (qits-5558). A service
+// is let in as at every other door.
+func TestAnAdminAgentAndAServiceRotate(t *testing.T) {
+	for principal, claims := range map[string]map[string]any{
+		"agent:7f3a":          {"sub": "tok-agent-x", "agent": "7f3a", "project": "qits", "groups": []string{"qits:agent", "qits:admin-agent"}},
+		"application:qits-ci": {"sub": "dev-qits-ci", "project": "*", "groups": []string{auth.RoleSystem, "clients/dev-qits-ci"}},
+	} {
+		t.Run(principal, func(t *testing.T) {
+			env := testkit.Start(t, testkit.Options{})
+			env.StageAnchors(t, testkit.ActiveFixtureID)
+			who := bearer(t, env, claims["groups"].([]string), claims)
+
+			a := send(t, http.MethodPost, env.PlainURL+rotatePath, who, "")
+			var created apigen.AnchorDto
+			a.decode(t, &created)
+			if a.Status != http.StatusCreated || created.Status != "PENDING" {
+				t.Fatalf("rotate: %d %s", a.Status, a.Body)
+			}
+			if got, want := onlyAudit(t, env), "certificates decision=ROTATED kind=anchor principal="+principal+" anchor="+created.ID; got != want {
+				t.Fatalf("audit %q, want %q", got, want)
+			}
+			if again := send(t, http.MethodPost, env.PlainURL+rotatePath, who, ""); again.Status != http.StatusConflict {
+				t.Fatalf("second rotate: %d", again.Status)
+			}
+		})
 	}
 }
 

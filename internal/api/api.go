@@ -57,6 +57,9 @@ type Handler struct {
 	Audit           *slog.Logger
 }
 
+// RoleAdminAgent is an admin agent's, beside qits:agent. It may do what qits:admin may (qits-5558).
+const RoleAdminAgent = "qits:admin-agent"
+
 // New builds the complete HTTP handler wrapped with httpx.Middleware.
 func New(h Handler) http.Handler {
 	if h.Log == nil {
@@ -105,7 +108,7 @@ func (h Handler) gate(op apicall.Operation, next http.Handler) http.Handler {
 	case apigen.OpGetAnchors, apigen.OpOpenapi:
 		return next // open, and behind the ingress gate
 	case apigen.OpRotateAnchors:
-		return h.requireRoles(next, auth.RoleAdmin)
+		return h.requireRoles(next, auth.RoleAdmin, RoleAdminAgent)
 	}
 	tlsOnly := op == apigen.OpGetPublicCertificate || op == apigen.OpRegisterOwnCertificate || op == apigen.OpDeleteOwnCertificate
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -322,8 +325,8 @@ func etagMatches(header, version string) bool {
 
 // --- POST /certificates/api/anchors/rotate ---------------------------------------------------
 
-// RotateAnchors starts a rotation.
-func (h Handler) RotateAnchors(context.Context, apigen.RotateAnchorsCall) (none apigen.RotateAnchorsAnswer, _ error) {
+// RotateAnchors starts a rotation. Nothing takes one back, so an audit line says who started it.
+func (h Handler) RotateAnchors(ctx context.Context, _ apigen.RotateAnchorsCall) (none apigen.RotateAnchorsAnswer, _ error) {
 	created, err := h.Anchors.Rotate()
 	var pending *ca.PendingAnchorExistsError
 	if errors.As(err, &pending) {
@@ -332,6 +335,9 @@ func (h Handler) RotateAnchors(context.Context, apigen.RotateAnchorsCall) (none 
 	if err != nil {
 		return none, &failure{message: "rotate anchors failed", text: anchorStoreFailed, err: err}
 	}
+	who := ca.PrincipalFromClaims(extractTokenClaims(auth.ClaimsFrom(ctx)), h.Environment)
+	h.Audit.Info(fmt.Sprintf("certificates decision=ROTATED kind=anchor principal=%s anchor=%s",
+		ca.Printable(who.String()), created.State.ID))
 	return apigen.RotateAnchors201(toAnchorDto(created)), nil
 }
 
