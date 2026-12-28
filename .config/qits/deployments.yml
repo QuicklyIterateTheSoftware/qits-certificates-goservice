@@ -27,3 +27,6 @@ resources: postgresql:db, postgresql:eventstream:qits_certificates_goservice_eve
 tls: wildcard
 ingress: direct
 certificate_reload: memory
+
+rollback_floor: 2026.1226.134631
+rollback_floor_reason: qits-events refuses events without declared retention (qits-5391) and drops them
