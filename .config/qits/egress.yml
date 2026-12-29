@@ -13,3 +13,9 @@ routes:
     secret: HETZNER_DNS
     inject: bearer
     methods: [GET, POST, PUT, DELETE]
+    probe: /v1/zones?per_page=1
+    token:
+      provider: hetzner
+      description: DNS records and ACME TLS certificates via Hetzner Cloud API
+      url: https://console.hetzner.cloud/
+      note: Create a Read & Write API token in the Hetzner Cloud Console.
