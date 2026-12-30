@@ -20,7 +20,7 @@ health_path: /certificates/q/health/ready
 volumes: private:ca:/work/ca
 update_order: stop-first
 
-memory: 256m
+memory: 128m
 
 resources: postgresql:db, postgresql:eventstream:qits_certificates_goservice_eventstream, idp:client
 
