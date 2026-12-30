@@ -1,5 +1,5 @@
 {
-  "formatVersion": 2,
+  "formatVersion": 3,
   "application": "qits-certificates",
   "entities": [
     {
@@ -9,6 +9,8 @@
       "reason": "distributed ACME order lease",
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": []
     },
@@ -19,6 +21,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": [
         {
@@ -46,6 +50,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": [
         {
@@ -81,6 +87,8 @@
       "reason": null,
       "projectionOf": "qits-projects:Project",
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": []
     },
@@ -91,6 +99,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": [
         {
