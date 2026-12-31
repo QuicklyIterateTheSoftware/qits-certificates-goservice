@@ -113,7 +113,7 @@ func Load() (Config, error) {
 		return cfg, err
 	}
 
-	reqRaw := envOr("QITS_CERTIFICATES_LEAF_REQUESTERS", cfg.Environment+"-qits-egress-goservice")
+	reqRaw := envOr("QITS_CERTIFICATES_LEAF_REQUESTERS", cfg.Environment+"-qits-egress-goservice,"+cfg.Environment+"-nodes-control")
 	for _, r := range strings.Split(reqRaw, ",") {
 		if t := strings.TrimSpace(r); t != "" {
 			cfg.LeafRequesters = append(cfg.LeafRequesters, t)

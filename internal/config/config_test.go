@@ -152,7 +152,7 @@ func TestLoadDefaults(t *testing.T) {
 		{"anchor renew before", cfg.AnchorRenewBefore, 365 * day},
 		{"leaf validity", cfg.LeafValidity, 7 * day},
 		{"workload validity", cfg.WorkloadValidity, day},
-		{"leaf requesters", cfg.LeafRequesters, []string{"dev-qits-egress-goservice"}},
+		{"leaf requesters", cfg.LeafRequesters, []string{"dev-qits-egress-goservice", "dev-nodes-control"}},
 		{"acme email", cfg.ACMEEmail, "hostmaster@wohlben.eu"},
 		{"acme environments", cfg.ACMEEnvironments, []string{"dev"}},
 		{"acme additional names", cfg.ACMEAdditionalNames, []string(nil)},
@@ -270,6 +270,21 @@ func TestLoadOverrides(t *testing.T) {
 	t.Setenv("QITS_CERTIFICATES_TEMPORARY_ENABLED", "maybe")
 	if cfg, err = Load(); err != nil || !cfg.TemporaryEnabled {
 		t.Fatalf("temporary enabled = %v, %v; want the default", cfg.TemporaryEnabled, err)
+	}
+}
+
+func TestDefaultLeafRequestersFollowEnvironment(t *testing.T) {
+	deployer(t, map[string]string{
+		"QITS_CERTIFICATES_ACME_MODE": "off",
+		"QITS_ENVIRONMENT":            "prod",
+	})
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"prod-qits-egress-goservice", "prod-nodes-control"}
+	if !reflect.DeepEqual(cfg.LeafRequesters, want) {
+		t.Fatalf("LeafRequesters = %#v, want %#v", cfg.LeafRequesters, want)
 	}
 }
 

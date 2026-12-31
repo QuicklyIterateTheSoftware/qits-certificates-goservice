@@ -377,10 +377,36 @@ func TestANameTooLongIsNotAValidHostname(t *testing.T) {
 }
 
 func TestNamesThatOnlyResembleThePlatformDomainPass(t *testing.T) {
-	for _, n := range []string{"qits.wohlben.eu.example.org", "notqits.wohlben.eu", "wohlben.eu", "internal.example.org"} {
+	for _, n := range []string{"qits.wohlben.eu.example.org", "notqits.wohlben.eu", "wohlben.eu", "ws-proof.nodes.wohlben.eu", "internal.example.org"} {
 		if got := leafPolicy.Refusal(n); got != "" {
 			t.Errorf("Refusal(%q) = %q", n, got)
 		}
+	}
+}
+
+func TestNodesControlCanIssueNodeLeaf(t *testing.T) {
+	e := newLeafEnv(t)
+	e.leaves = NewLeaves(
+		e.anchors,
+		NewLeafPolicy([]string{"dev-qits-egress-goservice", "dev-nodes-control"}, "wohlben.eu", nil),
+		7*24*time.Hour,
+		e.clock.Now,
+		e.audit.logger(),
+	)
+	active := e.start(t)
+
+	leaf, err := e.leaves.Issue("dev-nodes-control", forNames(t, "ws-proof.nodes.wohlben.eu"))
+	if err != nil {
+		t.Fatalf("issue node leaf: %v", err)
+	}
+	if err := leaf.Cert.CheckSignatureFrom(active.Cert); err != nil {
+		t.Errorf("not signed by ACTIVE anchor: %v", err)
+	}
+	if !reflect.DeepEqual(leaf.Cert.DNSNames, []string{"ws-proof.nodes.wohlben.eu"}) {
+		t.Errorf("SANs = %v", leaf.Cert.DNSNames)
+	}
+	if _, err := e.leaves.Issue("dev-nodes-control", forNames(t, "ws-proof.qits.wohlben.eu")); err == nil {
+		t.Error("expected platform host under qits.wohlben.eu to be refused")
 	}
 }
 

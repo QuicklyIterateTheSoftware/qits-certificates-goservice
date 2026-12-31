@@ -272,3 +272,23 @@ func TestLeafWithAnUnreadableAnchorKeyIs500(t *testing.T) {
 	}
 	noKey(t, "unreadable key", a)
 }
+
+func TestNodesControlCanRequestNodeLeafCertificate(t *testing.T) {
+	env := testkit.Start(t, testkit.Options{
+		LeafRequesters: []string{"dev-qits-egress-goservice", "dev-nodes-control"},
+	})
+	env.StageAnchors(t, testkit.ActiveFixtureID)
+
+	a := send(t, http.MethodPost, env.PlainURL+leavesPath,
+		subject(t, env, "dev-nodes-control", auth.RoleSystem),
+		csrBody(t, csrFor(t, ecKey(t, elliptic.P256()), "ws-proof.nodes.wohlben.eu")))
+	if a.Status != http.StatusCreated {
+		t.Fatalf("issue node leaf: %d %s", a.Status, a.Body)
+	}
+	var dto apigen.LeafDto
+	a.decode(t, &dto)
+	leaf := certs(t, dto.Certificate)[0]
+	if !slices.Equal(leaf.DNSNames, []string{"ws-proof.nodes.wohlben.eu"}) {
+		t.Fatalf("SANs = %v", leaf.DNSNames)
+	}
+}
