@@ -7,7 +7,7 @@
 archetype: go-service
 
 artifacts:
-  - { type: docker, name: qits/qits-certificates-goservice, sbom: .sbom/sbom.json }
+  - { type: docker, name: qits/qits-certificates-goservice, sbom: .sbom/sbom.json, build: { runtime-dirs: ["/work/ca:0700"] } }
   - { type: docs, name: "@apidocs/qits-certificates", path: docs/openapi.yml }
 
 contracts:
